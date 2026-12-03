@@ -7,6 +7,8 @@ members = [
     "crates/haruka-cache",
     "crates/haruka-upstream",
     "crates/haruka-server",
+    "crates/haruka-api",
+    "crates/haruka-dns",
 ]
 
 [workspace.package]
@@ -22,23 +24,29 @@ haruka-rules = { path = "crates/haruka-rules" }
 haruka-cache = { path = "crates/haruka-cache" }
 haruka-upstream = { path = "crates/haruka-upstream" }
 haruka-server = { path = "crates/haruka-server" }
+haruka-api = { path = "crates/haruka-api" }
 
 arc-swap = "1"
+argon2 = "0.5"
 async-trait = "0.1"
-axum = { version = "0.8", features = ["http2"] }
+axum = { version = "0.8", features = ["http2", "ws"] }
 base64 = "0.23"
 bytes = "1"
+clap = { version = "4", features = ["derive", "env"] }
 dashmap = "6"
 flate2 = "1"
 futures-util = "0.3"
 h3 = "0.0.8"
 h3-quinn = "0.0.10"
+hex = "0.4"
 hickory-proto = { version = "0.26", default-features = false, features = ["std"] }
+hmac = "0.12"
 http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1", "http2", "server-auto", "server-graceful", "service"] }
 ipnet = { version = "2", features = ["serde"] }
+mime_guess = "2"
 moka = { version = "0.12", features = ["future"] }
 notify = "8"
 postcard = { version = "1", features = ["alloc"] }
@@ -47,18 +55,22 @@ quinn = { version = "0.11", default-features = false, features = ["log", "runtim
 rand = "0.10"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 regex = "1"
+rust-embed = "8"
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
+sha2 = "0.10"
+subtle = "2"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time", "net", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time", "net", "io-util", "signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tower = { version = "0.5", default-features = false }
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2"
 webpki-roots = "1"

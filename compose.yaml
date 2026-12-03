@@ -1,0 +1,20 @@
+services:
+  harukadns:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: harukadns:latest
+    container_name: harukadns
+    restart: unless-stopped
+    ports:
+      # Web Console & Control Plane bound locally for Caddy reverse proxy
+      - "127.0.0.1:9090:9090"
+      # Do53 UDP/TCP DNS listeners
+      - "5335:5335/udp"
+      - "5335:5335/tcp"
+    volumes:
+      - ./data:/data
+    environment:
+      HARUKA_DATA_DIR: /data
+      HARUKA_API_LISTEN: 0.0.0.0:9090
+      HARUKA_LOG_LEVEL: info
