@@ -1,0 +1,228 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-accent: #0071e3;
+  --color-accent-bright: #0a84ff;
+  --color-good: #10b981;
+  --color-warn: #f59e0b;
+  --color-danger: #ef4444;
+  --color-overseas: #6366f1;
+}
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #eef3f8;
+  --ink-primary: #0f172a;
+  --ink-secondary: #475569;
+  --ink-muted: #64748b;
+
+  --glass-chrome: rgba(255, 255, 255, 0.58);
+  --glass-surface: rgba(255, 255, 255, 0.72);
+  --glass-dense: rgba(255, 255, 255, 0.88);
+  --glass-pill: rgba(255, 255, 255, 0.68);
+  --glass-hover: rgba(255, 255, 255, 0.92);
+  --glass-border: rgba(255, 255, 255, 0.82);
+  --glass-border-subtle: rgba(15, 23, 42, 0.08);
+  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(15, 23, 42, 0.05);
+  --glass-shadow: 0 10px 34px -10px rgba(15, 23, 42, 0.12), 0 2px 8px -2px rgba(15, 23, 42, 0.06);
+  --glass-shadow-lg: 0 22px 54px -14px rgba(15, 23, 42, 0.18), 0 4px 14px -2px rgba(15, 23, 42, 0.08);
+
+  --orb-1: rgba(56, 189, 248, 0.34);
+  --orb-2: rgba(52, 211, 153, 0.24);
+  --orb-3: rgba(129, 140, 248, 0.24);
+  --grid-dot: rgba(15, 23, 42, 0.12);
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #070c15;
+  --ink-primary: #f1f5f9;
+  --ink-secondary: #94a3b8;
+  --ink-muted: #64748b;
+
+  --glass-chrome: rgba(15, 23, 38, 0.56);
+  --glass-surface: rgba(17, 26, 44, 0.68);
+  --glass-dense: rgba(14, 21, 36, 0.86);
+  --glass-pill: rgba(26, 38, 61, 0.62);
+  --glass-hover: rgba(30, 44, 71, 0.84);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-border-subtle: rgba(255, 255, 255, 0.08);
+  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  --glass-shadow: 0 14px 38px -12px rgba(0, 0, 0, 0.55), 0 2px 10px -2px rgba(0, 0, 0, 0.35);
+  --glass-shadow-lg: 0 26px 64px -14px rgba(0, 0, 0, 0.7), 0 6px 18px -2px rgba(0, 0, 0, 0.45);
+
+  --orb-1: rgba(14, 165, 233, 0.24);
+  --orb-2: rgba(16, 185, 129, 0.17);
+  --orb-3: rgba(99, 102, 241, 0.22);
+  --grid-dot: rgba(255, 255, 255, 0.1);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ambient optical backdrop — gives Liquid Glass real light & depth to refract */
+.ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+  background:
+    radial-gradient(65% 55% at 14% 12%, var(--orb-1), transparent 70%),
+    radial-gradient(55% 50% at 88% 18%, var(--orb-3), transparent 68%),
+    radial-gradient(58% 52% at 62% 88%, var(--orb-2), transparent 70%),
+    var(--bg-canvas);
+}
+
+.ambient-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(72px);
+  opacity: 0.72;
+  will-change: transform;
+  animation: orbFloat 22s ease-in-out infinite alternate;
+}
+
+@keyframes orbFloat {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(28px, -22px, 0) scale(1.06);
+  }
+}
+
+/* Liquid Glass material tiers (max <= 2 stacked blur layers per viewport) */
+.glass-chrome {
+  background: var(--glass-chrome);
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), var(--glass-shadow);
+}
+
+.glass-panel {
+  background: var(--glass-surface);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), var(--glass-shadow);
+}
+
+.glass-dense {
+  background: var(--glass-dense);
+  backdrop-filter: blur(16px) saturate(165%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), var(--glass-shadow);
+}
+
+/* Pill buttons sit inside glass containers without stacking another backdrop-filter */
+.glass-pill {
+  background: var(--glass-pill);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), 0 4px 16px -4px rgba(15, 23, 42, 0.14);
+}
+
+/* Floating top chrome optical refraction (Chromium only via .supports-refraction) */
+.supports-refraction .glass-refract {
+  backdrop-filter: blur(14px) saturate(200%) url(#liquid-glass-refraction);
+  -webkit-backdrop-filter: blur(14px) saturate(200%) url(#liquid-glass-refraction);
+}
+
+.glass-node {
+  background: var(--glass-dense);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), 0 12px 28px -10px rgba(15, 23, 42, 0.22);
+  transition: box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.glass-node:hover {
+  box-shadow: var(--glass-specular), var(--glass-shadow-lg);
+}
+
+.dag-grid-bg {
+  background-image: radial-gradient(var(--grid-dot) 1.25px, transparent 1.25px);
+  background-size: 20px 20px;
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.edge-flow {
+  stroke-dasharray: 6 8;
+  animation: dashFlow 1.2s linear infinite;
+}
+
+/* React Flow Liquid Glass theme overrides */
+.react-flow__controls {
+  background: var(--glass-dense) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--glass-shadow) !important;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: transparent !important;
+  border-bottom: 1px solid var(--glass-border-subtle) !important;
+  color: var(--ink-primary) !important;
+  fill: currentColor !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--glass-hover) !important;
+}
+
+.react-flow__minimap {
+  background: var(--glass-dense) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--glass-shadow) !important;
+}
+
+.react-flow__edge-textbg {
+  fill: var(--glass-dense);
+}
+
+.react-flow__edge-text {
+  fill: var(--ink-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-orb,
+  .edge-flow {
+    animation: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-chrome,
+  .glass-panel,
+  .glass-dense,
+  .glass-pill,
+  .glass-node {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--bg-canvas);
+  }
+}
