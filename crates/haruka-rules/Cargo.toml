@@ -1,0 +1,24 @@
+[package]
+name = "haruka-rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+arc-swap = { workspace = true }
+async-trait = { workspace = true }
+haruka-pipeline = { workspace = true }
+haruka-proto = { workspace = true }
+hickory-proto = { workspace = true }
+ipnet = { workspace = true }
+notify = { workspace = true }
+prost = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
