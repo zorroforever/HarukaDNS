@@ -424,6 +424,12 @@ export const en: Record<MessageKey, string> = {
   "trace.actionBlock": "Block",
   "trace.actionProxy": "Proxy",
   "trace.actionDirect": "Direct",
+  "trace.resolvedAnswersTitle": "Resolved Answers",
+  "trace.sourceCacheHit": "Cache Hit",
+  "trace.sourceCacheLazyHit": "Cache Hit (Lazy)",
+  "trace.sourceUpstream": "Upstream: {id}",
+  "trace.sourceRejected": "Rule Blocked",
+  "trace.ttlLabel": "TTL {ttl}s",
   "trace.waterfallTitle": "Nested Node Waterfall (Query Trace)",
   "trace.totalDuration": "Total {ms} ms",
 };

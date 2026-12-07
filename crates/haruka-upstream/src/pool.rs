@@ -11,7 +11,7 @@ use haruka_pipeline::{
     UpstreamProvider, UpstreamResponse, UpstreamStrategy,
 };
 use haruka_proto::{DnsPacket, QueryContext};
-use hickory_proto::op::Message;
+use hickory_proto::op::{Message, ResponseCode};
 use hickory_proto::rr::RecordType;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -394,6 +394,17 @@ async fn query_single_endpoint(
     }
 }
 
+fn concurrent_response_rank(msg: &Message) -> u8 {
+    match msg.metadata.response_code {
+        // Positive valid answer: NOERROR with at least one RR wins immediately.
+        ResponseCode::NoError if !msg.answers.is_empty() => 3,
+        // Empty NOERROR (NODATA) outranks negative NXDOMAIN and server errors.
+        ResponseCode::NoError => 2,
+        ResponseCode::NXDomain => 1,
+        _ => 0,
+    }
+}
+
 async fn query_concurrent(
     group: &ManagedGroup,
     request: &Message,
@@ -428,14 +439,29 @@ async fn query_concurrent(
     }
 
     let mut errors = Vec::new();
+    let mut best_fallback: Option<(u8, UpstreamResponse)> = None;
     while let Some(res) = futs.next().await {
         match res {
             Ok(ok) => {
-                // Dropping `futs` cancels all slower in-flight endpoint futures immediately.
-                return Ok(ok);
+                let rank = concurrent_response_rank(&ok.message);
+                if rank == 3 {
+                    // Dropping `futs` cancels all slower in-flight endpoint futures immediately.
+                    return Ok(ok);
+                }
+                let replace = match &best_fallback {
+                    None => true,
+                    Some((best_rank, _)) => rank > *best_rank,
+                };
+                if replace {
+                    best_fallback = Some((rank, ok));
+                }
             }
             Err(err) => errors.push(err.to_string()),
         }
+    }
+
+    if let Some((_, fallback)) = best_fallback {
+        return Ok(fallback);
     }
 
     Err(UpstreamError::AllFailed {
@@ -482,4 +508,186 @@ async fn query_sequential(
         group_id: group.id.clone(),
         reason: errors.join("; "),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::time::Duration;
+
+    use haruka_proto::{build_ip_response, build_noerror, extract_response_ips};
+    use hickory_proto::op::ResponseCode;
+    use tokio::net::UdpSocket;
+
+    use super::*;
+
+    async fn spawn_mock_udp_responder(
+        mode: &'static str,
+        delay_ms: u64,
+        ip: Option<Ipv4Addr>,
+    ) -> SocketAddr {
+        let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = sock.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 2048];
+            while let Ok((n, peer)) = sock.recv_from(&mut buf).await {
+                let req = DnsPacket::from_bytes(&buf[..n]).unwrap().into_message();
+                let wire = tokio::spawn(async move {
+                    if delay_ms > 0 {
+                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    }
+                    let resp = match mode {
+                        "answer" => build_ip_response(&req, &[IpAddr::V4(ip.unwrap())], 120),
+                        "empty_noerror" => build_noerror(&req, Vec::new()),
+                        "nxdomain" => {
+                            let mut m = build_noerror(&req, Vec::new());
+                            m.metadata.response_code = ResponseCode::NXDomain;
+                            m
+                        }
+                        "servfail" => {
+                            let mut m = build_noerror(&req, Vec::new());
+                            m.metadata.response_code = ResponseCode::ServFail;
+                            m
+                        }
+                        _ => build_noerror(&req, Vec::new()),
+                    };
+                    DnsPacket::from_message(resp).to_bytes().unwrap()
+                })
+                .await
+                .unwrap();
+                let _ = sock.send_to(&wire, peer).await;
+            }
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn concurrent_waits_past_fast_nxdomain_for_slow_valid_answer() {
+        let fast_nx = spawn_mock_udp_responder("nxdomain", 0, None).await;
+        let slow_corp =
+            spawn_mock_udp_responder("answer", 60, Some(Ipv4Addr::new(10, 88, 12, 34))).await;
+
+        let mut groups = BTreeMap::new();
+        groups.insert(
+            "cn".to_string(),
+            UpstreamGroupConfig {
+                upstreams: vec![
+                    UpstreamEndpointConfig {
+                        id: "public_dnspod".into(),
+                        url: format!("udp://{fast_nx}"),
+                        bootstrap: None,
+                        timeout_ms: Some(1500),
+                        insecure_skip_verify: false,
+                    },
+                    UpstreamEndpointConfig {
+                        id: "corp_intranet".into(),
+                        url: format!("udp://{slow_corp}"),
+                        bootstrap: None,
+                        timeout_ms: Some(1500),
+                        insecure_skip_verify: false,
+                    },
+                ],
+                bootstrap: vec![],
+                strategy: UpstreamStrategy::Concurrent,
+                proxy_ref: None,
+                ecs: None,
+                timeout_ms: 2000,
+            },
+        );
+
+        let mgr = UpstreamPoolManager::from_configs(&groups, &BTreeMap::new()).unwrap();
+        let req = DnsPacket::new_query(0x1234, "git.corp.internal", RecordType::A)
+            .unwrap()
+            .into_message();
+
+        let resp = mgr.query_group("cn", &req).await.unwrap();
+        assert_eq!(resp.upstream_id, "corp_intranet");
+        assert_eq!(resp.message.metadata.response_code, ResponseCode::NoError);
+        assert_eq!(
+            extract_response_ips(&resp.message),
+            vec![IpAddr::V4(Ipv4Addr::new(10, 88, 12, 34))]
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_fallback_priority_prefers_empty_noerror_then_nxdomain_over_servfail() {
+        let fast_servfail = spawn_mock_udp_responder("servfail", 0, None).await;
+        let mid_nxdomain = spawn_mock_udp_responder("nxdomain", 25, None).await;
+        let slow_nodata = spawn_mock_udp_responder("empty_noerror", 50, None).await;
+
+        let mut groups = BTreeMap::new();
+        groups.insert(
+            "mix".to_string(),
+            UpstreamGroupConfig {
+                upstreams: vec![
+                    UpstreamEndpointConfig {
+                        id: "s1".into(),
+                        url: format!("udp://{fast_servfail}"),
+                        bootstrap: None,
+                        timeout_ms: Some(1500),
+                        insecure_skip_verify: false,
+                    },
+                    UpstreamEndpointConfig {
+                        id: "s2".into(),
+                        url: format!("udp://{mid_nxdomain}"),
+                        bootstrap: None,
+                        timeout_ms: Some(1500),
+                        insecure_skip_verify: false,
+                    },
+                    UpstreamEndpointConfig {
+                        id: "s3".into(),
+                        url: format!("udp://{slow_nodata}"),
+                        bootstrap: None,
+                        timeout_ms: Some(1500),
+                        insecure_skip_verify: false,
+                    },
+                ],
+                bootstrap: vec![],
+                strategy: UpstreamStrategy::Concurrent,
+                proxy_ref: None,
+                ecs: None,
+                timeout_ms: 2000,
+            },
+        );
+        groups.insert(
+            "err_only".to_string(),
+            UpstreamGroupConfig {
+                upstreams: vec![
+                    UpstreamEndpointConfig {
+                        id: "s1".into(),
+                        url: format!("udp://{fast_servfail}"),
+                        bootstrap: None,
+                        timeout_ms: Some(1500),
+                        insecure_skip_verify: false,
+                    },
+                    UpstreamEndpointConfig {
+                        id: "s2".into(),
+                        url: format!("udp://{mid_nxdomain}"),
+                        bootstrap: None,
+                        timeout_ms: Some(1500),
+                        insecure_skip_verify: false,
+                    },
+                ],
+                bootstrap: vec![],
+                strategy: UpstreamStrategy::Concurrent,
+                proxy_ref: None,
+                ecs: None,
+                timeout_ms: 2000,
+            },
+        );
+
+        let mgr = UpstreamPoolManager::from_configs(&groups, &BTreeMap::new()).unwrap();
+        let req = DnsPacket::new_query(0x2222, "nodata.example.com", RecordType::AAAA)
+            .unwrap()
+            .into_message();
+
+        let resp_nodata = mgr.query_group("mix", &req).await.unwrap();
+        assert_eq!(resp_nodata.upstream_id, "s3");
+        assert_eq!(resp_nodata.message.metadata.response_code, ResponseCode::NoError);
+        assert!(resp_nodata.message.answers.is_empty());
+
+        let resp_nx = mgr.query_group("err_only", &req).await.unwrap();
+        assert_eq!(resp_nx.upstream_id, "s2");
+        assert_eq!(resp_nx.message.metadata.response_code, ResponseCode::NXDomain);
+    }
 }

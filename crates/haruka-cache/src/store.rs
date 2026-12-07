@@ -590,6 +590,29 @@ impl ScopedCache {
         }
     }
 
+    /// Evict all cached entries whose normalized `qname` matches `domain`, across all QTypes and scopes.
+    pub async fn evict_domain(&self, domain: &str) -> usize {
+        let target = normalize_evict_domain(domain);
+        if target.is_empty() {
+            return 0;
+        }
+        self.inner.run_pending_tasks().await;
+        let keys: Vec<ScopedCacheKey> = self
+            .inner
+            .iter()
+            .filter(|(k, _)| k.qname == target)
+            .map(|(k, _)| (*k).clone())
+            .collect();
+        let mut evicted = 0usize;
+        for key in keys {
+            if self.evict(&key).await {
+                evicted += 1;
+            }
+        }
+        self.inner.run_pending_tasks().await;
+        evicted
+    }
+
     /// Flush all entries from this cache (`POST /api/v1/cache/flush`).
     pub async fn flush(&self) {
         self.inner.invalidate_all();
@@ -761,4 +784,15 @@ fn decrement_message_ttls(msg: &mut Message, elapsed_secs: u32) {
         }
         rec.ttl = rec.ttl.saturating_sub(elapsed_secs).max(1);
     }
+}
+
+fn normalize_evict_domain(domain: &str) -> String {
+    let trimmed = domain.trim();
+    if trimmed == "." {
+        return ".".to_string();
+    }
+    trimmed
+        .trim_start_matches('.')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
 }

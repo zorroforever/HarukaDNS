@@ -6,7 +6,7 @@ pub mod ir;
 pub mod traits;
 pub mod validator;
 
-pub use compiler::{compile_preset, compile_preset_to_config};
+pub use compiler::{compile_preset, compile_preset_for_config, compile_preset_to_config};
 pub use config::{
     ApiTokenConfig, AuthConfig, CONFIG_VERSION, CacheConfig, CachePersistenceConfig, CacheScopeKey,
     CloudflarePresetConfig, ConfigMode, EcsMode, EcsPolicyConfig, HarukaConfig, ListenerConfig,

@@ -111,6 +111,15 @@ impl CacheManager {
         Ok(counts)
     }
 
+    /// Evict all cached entries matching `domain` across every managed cache, QType, and scope.
+    pub async fn evict_domain(&self, domain: &str) -> usize {
+        let mut total = 0usize;
+        for cache in self.caches.values() {
+            total += cache.evict_domain(domain).await;
+        }
+        total
+    }
+
     /// Flush all managed caches.
     pub async fn flush_all(&self) {
         for cache in self.caches.values() {

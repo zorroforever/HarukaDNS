@@ -54,6 +54,8 @@ fn build_test_config(data_dir: &Path, upstream_addr: SocketAddr) -> HarukaConfig
     std::fs::write(data_dir.join("rules/hosts.txt"), "10.10.10.10 static.local\n").unwrap();
     std::fs::write(data_dir.join("rules/redirect.txt"), "").unwrap();
     std::fs::write(data_dir.join("rules/adblock.txt"), "").unwrap();
+    std::fs::write(data_dir.join("rules/direct.txt"), "").unwrap();
+    std::fs::write(data_dir.join("rules/proxy.txt"), "").unwrap();
 
     let profile = PresetProfile {
         dns_leak_guard: false,
@@ -100,6 +102,24 @@ fn build_test_config(data_dir: &Path, upstream_addr: SocketAddr) -> HarukaConfig
             kind: RuleSetKind::Adblock,
             source: RuleSource::File {
                 path: "rules/adblock.txt".into(),
+            },
+        },
+    );
+    rule_sets.insert(
+        profile.custom_direct_rule_set.clone(),
+        RuleSetConfig {
+            kind: RuleSetKind::Domain,
+            source: RuleSource::File {
+                path: "rules/direct.txt".into(),
+            },
+        },
+    );
+    rule_sets.insert(
+        profile.custom_proxy_rule_set.clone(),
+        RuleSetConfig {
+            kind: RuleSetKind::Domain,
+            source: RuleSource::File {
+                path: "rules/proxy.txt".into(),
             },
         },
     );
@@ -968,4 +988,108 @@ async fn read_more(stream: &mut TcpStream, buf: &mut Vec<u8>) {
         .unwrap();
     assert!(n > 0, "unexpected WebSocket EOF");
     buf.extend_from_slice(&chunk[..n]);
+}
+
+#[tokio::test]
+async fn custom_direct_proxy_quick_actions_evict_stale_cache_and_route_properly() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cn_addr, _) = spawn_mock_udp_dns(Ipv4Addr::new(10, 88, 1, 10)).await;
+    let (overseas_addr, _) = spawn_mock_udp_dns(Ipv4Addr::new(198, 51, 100, 99)).await;
+
+    let mut cfg = build_test_config(dir.path(), cn_addr);
+    cfg.upstream_groups.get_mut("overseas").unwrap().upstreams[0].url = format!("udp://{overseas_addr}");
+
+    let (api_addr, state) = spawn_api_server(dir.path(), cfg).await;
+    let jwt = setup_admin_token(api_addr).await;
+    let auth_hdr = format!("Bearer {jwt}");
+
+    // 1. Initial query for `corp.internal` gets 10.88.1.10 from CN, rejected by GeoIP (`203.0.113.0/24`),
+    // falls back to overseas (198.51.100.99), and gets cached.
+    let (st, _, trace1) = http_json(
+        api_addr,
+        Method::POST,
+        "/api/v1/trace/test",
+        Some(("authorization", &auth_hdr)),
+        Some(serde_json::json!({ "qname": "corp.internal", "qtype": "A" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(trace1["answers"].to_string().contains("198.51.100.99"));
+
+    // Confirm it is cached now.
+    let (st, _, trace_cached) = http_json(
+        api_addr,
+        Method::POST,
+        "/api/v1/trace/test",
+        Some(("authorization", &auth_hdr)),
+        Some(serde_json::json!({ "qname": "corp.internal", "qtype": "A" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(trace_cached["tags"]["cache_status"], "hit");
+
+    // 2. Click "Direct" -> writes `custom_direct` (`rules/direct.txt`), evicts cached entry, routes to CN!
+    let (st, _, qa_direct) = http_json(
+        api_addr,
+        Method::POST,
+        "/api/v1/rules/quick-action",
+        Some(("authorization", &auth_hdr)),
+        Some(serde_json::json!({
+            "rule_set_id": "custom_direct",
+            "action": "gray",
+            "domain": "corp.internal"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(qa_direct["changed"], true);
+    assert!(qa_direct["evicted_cache_entries"].as_u64().unwrap() >= 1);
+    assert!(std::fs::read_to_string(dir.path().join("rules/direct.txt")).unwrap().contains("corp.internal"));
+
+    let (st, _, trace_direct) = http_json(
+        api_addr,
+        Method::POST,
+        "/api/v1/trace/test",
+        Some(("authorization", &auth_hdr)),
+        Some(serde_json::json!({ "qname": "corp.internal", "qtype": "A" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        trace_direct["answers"].to_string().contains("10.88.1.10"),
+        "expected CN private IP after Direct quick-action, got: {trace_direct}"
+    );
+    assert_ne!(trace_direct["tags"].get("cache_status").and_then(Value::as_str), Some("hit"));
+
+    // 3. Click "Proxy" -> writes `custom_proxy` (`rules/proxy.txt`), removes from `rules/direct.txt`, evicts cache!
+    let (st, _, qa_proxy) = http_json(
+        api_addr,
+        Method::POST,
+        "/api/v1/rules/quick-action",
+        Some(("authorization", &auth_hdr)),
+        Some(serde_json::json!({
+            "rule_set_id": "custom_proxy",
+            "action": "gray",
+            "domain": "corp.internal"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(qa_proxy["changed"], true);
+    assert_eq!(qa_proxy["opposite_removed"], true);
+    assert!(qa_proxy["evicted_cache_entries"].as_u64().unwrap() >= 1);
+    assert!(!std::fs::read_to_string(dir.path().join("rules/direct.txt")).unwrap().contains("corp.internal"));
+    assert!(std::fs::read_to_string(dir.path().join("rules/proxy.txt")).unwrap().contains("corp.internal"));
+
+    let (st, _, trace_proxy) = http_json(
+        api_addr,
+        Method::POST,
+        "/api/v1/trace/test",
+        Some(("authorization", &auth_hdr)),
+        Some(serde_json::json!({ "qname": "corp.internal", "qtype": "A" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(trace_proxy["answers"].to_string().contains("198.51.100.99"));
+    assert_eq!(state.cache_manager().await.evict_domain("nonexistent.local").await, 0);
 }

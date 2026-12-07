@@ -15,6 +15,20 @@ const ROW_STEP: f64 = 150.0;
 /// Deterministically compile a `PresetProfile` into a standard `PipelineGraph`
 /// with stable semantic node IDs and pre-computed `@xyflow/react` `(x, y)` coordinates.
 pub fn compile_preset(profile: &PresetProfile) -> PipelineGraph {
+    compile_preset_with_rule_sets(profile, None)
+}
+
+/// Compile a `HarukaConfig`'s preset profile into the `"main"` `PipelineGraph`,
+/// emitting `custom_direct` / `custom_proxy` routers only when those rule sets exist in `cfg.rule_sets`
+/// so legacy configs lacking those entries remain valid without `MissingRuleSetRef`.
+pub fn compile_preset_for_config(cfg: &HarukaConfig) -> PipelineGraph {
+    compile_preset_with_rule_sets(&cfg.preset_profile, Some(&cfg.rule_sets))
+}
+
+fn compile_preset_with_rule_sets(
+    profile: &PresetProfile,
+    available_rule_sets: Option<&BTreeMap<String, RuleSetConfig>>,
+) -> PipelineGraph {
     let mut nodes: Vec<PipelineNode> = Vec::new();
     let mut edges: Vec<PipelineEdge> = Vec::new();
     let mut col: f64 = 0.0;
@@ -176,10 +190,96 @@ pub fn compile_preset(profile: &PresetProfile) -> PipelineGraph {
         _ => profile.ipv6_policy,
     };
 
-    // 7. Scenario-specific routing & upstream resolution.
+    // 7. High-priority manual Direct / Proxy domain rules (when present) + Scenario routing.
     // All resolution exits flow into `response_modifier` -> `accept`.
     let mut resolution_exits: Vec<(String, String)> = Vec::new();
     let max_col: f64;
+
+    let custom_direct_id = profile.custom_direct_rule_set.trim();
+    if !custom_direct_id.is_empty()
+        && available_rule_sets.is_none_or(|rs| rs.contains_key(custom_direct_id))
+    {
+        add_node(
+            "route_custom_direct",
+            NodeConfig::RuleRouter {
+                domain_rule_sets: vec![custom_direct_id.to_string()],
+                qtypes: Vec::new(),
+                client_ip_rule_sets: Vec::new(),
+                protocols: Vec::new(),
+                match_mode: RuleMatchMode::Any,
+            },
+            col * COL_STEP,
+            0.0,
+            "Custom Direct Rules",
+        );
+        connect_prev(&mut edges, &prev_id, &prev_handle, "route_custom_direct");
+
+        add_node(
+            "upstream_custom_direct",
+            NodeConfig::UpstreamPool {
+                group_id: profile.cn_upstream_group.clone(),
+                verify_resp_ip_in: None,
+                verify_resp_ip_not_in: None,
+                require_non_empty: false,
+            },
+            col * COL_STEP,
+            -ROW_STEP,
+            "Custom Direct Upstream",
+        );
+        edges.push(PipelineEdge::new(
+            "route_custom_direct",
+            "match",
+            "upstream_custom_direct",
+        ));
+        resolution_exits.push(("upstream_custom_direct".to_string(), "ok".to_string()));
+
+        prev_id = "route_custom_direct".to_string();
+        prev_handle = "miss".to_string();
+        col += 1.0;
+    }
+
+    let custom_proxy_id = profile.custom_proxy_rule_set.trim();
+    if !custom_proxy_id.is_empty()
+        && available_rule_sets.is_none_or(|rs| rs.contains_key(custom_proxy_id))
+    {
+        add_node(
+            "route_custom_proxy",
+            NodeConfig::RuleRouter {
+                domain_rule_sets: vec![custom_proxy_id.to_string()],
+                qtypes: Vec::new(),
+                client_ip_rule_sets: Vec::new(),
+                protocols: Vec::new(),
+                match_mode: RuleMatchMode::Any,
+            },
+            col * COL_STEP,
+            0.0,
+            "Custom Proxy Rules",
+        );
+        connect_prev(&mut edges, &prev_id, &prev_handle, "route_custom_proxy");
+
+        add_node(
+            "upstream_custom_proxy",
+            NodeConfig::UpstreamPool {
+                group_id: profile.overseas_upstream_group.clone(),
+                verify_resp_ip_in: None,
+                verify_resp_ip_not_in: None,
+                require_non_empty: false,
+            },
+            col * COL_STEP,
+            ROW_STEP,
+            "Custom Proxy Upstream",
+        );
+        edges.push(PipelineEdge::new(
+            "route_custom_proxy",
+            "match",
+            "upstream_custom_proxy",
+        ));
+        resolution_exits.push(("upstream_custom_proxy".to_string(), "ok".to_string()));
+
+        prev_id = "route_custom_proxy".to_string();
+        prev_handle = "miss".to_string();
+        col += 1.0;
+    }
 
     match profile.scenario {
         PresetScenario::CnSplit => {
@@ -664,6 +764,28 @@ pub fn compile_preset_to_config(profile: &PresetProfile) -> HarukaConfig {
             },
         },
     );
+    if !profile.custom_direct_rule_set.trim().is_empty() {
+        rule_sets.insert(
+            profile.custom_direct_rule_set.clone(),
+            RuleSetConfig {
+                kind: RuleSetKind::Domain,
+                source: RuleSource::Inline {
+                    entries: Vec::new(),
+                },
+            },
+        );
+    }
+    if !profile.custom_proxy_rule_set.trim().is_empty() {
+        rule_sets.insert(
+            profile.custom_proxy_rule_set.clone(),
+            RuleSetConfig {
+                kind: RuleSetKind::Domain,
+                source: RuleSource::Inline {
+                    entries: Vec::new(),
+                },
+            },
+        );
+    }
     rule_sets.insert(
         profile.cn_domain_rule_set.clone(),
         RuleSetConfig {

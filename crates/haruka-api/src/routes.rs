@@ -12,8 +12,8 @@ use axum::Router;
 use bytes::Bytes;
 use haruka_cache::{CacheInspectQuery, CacheStats, CacheStatusFilter, ScopedCache, ScopedCacheKey};
 use haruka_pipeline::{
-    HarukaConfig, PresetProfile, ValidationReport, compile_preset, compile_preset_to_config,
-    validate_pipeline,
+    HarukaConfig, PresetProfile, ValidationReport, compile_preset, compile_preset_for_config,
+    compile_preset_to_config, validate_pipeline,
 };
 use haruka_proto::{
     DnsPacket, EcsSubnet, InboundProtocol, QueryContext, inject_ecs, min_ttl, rcode_mnemonic,
@@ -377,7 +377,7 @@ async fn validate_config_handler(
     let mut cfg = parse_config_payload(&headers, query.format.as_deref(), &body)?;
     if cfg.mode == haruka_pipeline::ConfigMode::Preset {
         cfg.pipelines
-            .insert("main".to_string(), compile_preset(&cfg.preset_profile));
+            .insert("main".to_string(), compile_preset_for_config(&cfg));
     }
     let report = haruka_pipeline::validate_config(&cfg);
     Ok(Json(serde_json::json!({
@@ -547,9 +547,11 @@ async fn put_rule_content(
         state
             .update_inline_rule_entries(&id, rs.kind, entries)
             .await?;
+        state.cache_manager().await.flush_all().await;
         return Ok(Json(serde_json::json!({
             "id": id,
             "reloaded": true,
+            "cache_flushed": true,
         })));
     }
 
@@ -569,9 +571,11 @@ async fn put_rule_content(
 
     let registry = state.rules_registry().await;
     let report = registry.reload().await;
+    state.cache_manager().await.flush_all().await;
     Ok(Json(serde_json::json!({
         "id": id,
         "reloaded": true,
+        "cache_flushed": true,
         "version": report.version,
         "loaded": report.loaded,
         "failed": report.failed,
@@ -584,6 +588,56 @@ struct QuickActionRequest {
     rule_set_id: Option<String>,
     action: QuickRuleAction,
     domain: String,
+}
+
+async fn apply_rule_mutation(
+    state: &ApiState,
+    rule_set_id: &str,
+    rs: &haruka_pipeline::RuleSetConfig,
+    action: QuickRuleAction,
+    domain: &str,
+) -> ApiResult<bool> {
+    if let RuleSource::Inline { mut entries } = rs.source.clone() {
+        let norm = haruka_rules::normalize_rule_domain(domain);
+        if norm.is_empty() {
+            return Err(ApiError::BadRequest("domain cannot be empty".to_string()));
+        }
+        let allow_rule = format!("@@||{norm}^");
+        let block_rule = format!("||{norm}^");
+        let before = entries.clone();
+        entries.retain(|line| {
+            let t = line.trim();
+            !t.eq_ignore_ascii_case(&allow_rule)
+                && !t.eq_ignore_ascii_case(&block_rule)
+                && !t.eq_ignore_ascii_case(&norm)
+        });
+        match action {
+            QuickRuleAction::Allow => entries.push(allow_rule),
+            QuickRuleAction::Block => entries.push(block_rule),
+            QuickRuleAction::Gray => entries.push(norm),
+            QuickRuleAction::Remove => {}
+        }
+        let changed = entries != before;
+        if changed {
+            state
+                .update_inline_rule_entries(rule_set_id, rs.kind, entries)
+                .await?;
+        }
+        return Ok(changed);
+    }
+
+    let path = state.resolve_rule_file_path(rule_set_id, rs)?;
+    let file_mutex = state.path_mutex(&path);
+    let domain_owned = domain.to_string();
+    let changed = {
+        let _guard = file_mutex.lock().await;
+        let target = path.clone();
+        tokio::task::spawn_blocking(move || apply_quick_rule_action(&target, action, &domain_owned))
+            .await
+            .map_err(|e| ApiError::Internal(format!("quick-action join error: {e}")))?
+            .map_err(|e| ApiError::BadRequest(format!("quick-action failed: {e}")))?
+    };
+    Ok(changed)
 }
 
 async fn rules_quick_action(
@@ -617,64 +671,56 @@ async fn rules_quick_action(
         .ok_or_else(|| ApiError::NotFound(format!("rule set '{target_id}' not found")))?
         .clone();
 
-    if let RuleSource::Inline { mut entries } = rs.source {
-        let norm = haruka_rules::normalize_rule_domain(&req.domain);
-        if norm.is_empty() {
-            return Err(ApiError::BadRequest("domain cannot be empty".to_string()));
-        }
-        let allow_rule = format!("@@||{norm}^");
-        let block_rule = format!("||{norm}^");
-        let before = entries.clone();
-        entries.retain(|line| {
-            let t = line.trim();
-            !t.eq_ignore_ascii_case(&allow_rule)
-                && !t.eq_ignore_ascii_case(&block_rule)
-                && !t.eq_ignore_ascii_case(&norm)
-        });
-        match req.action {
-            QuickRuleAction::Allow => entries.push(allow_rule),
-            QuickRuleAction::Block => entries.push(block_rule),
-            QuickRuleAction::Gray => entries.push(norm.clone()),
-            QuickRuleAction::Remove => {}
-        }
-        let changed = entries != before;
-        if changed {
-            state
-                .update_inline_rule_entries(&target_id, rs.kind, entries)
-                .await?;
-        }
-        return Ok(Json(serde_json::json!({
-            "rule_set_id": target_id,
-            "action": req.action,
-            "domain": req.domain,
-            "changed": changed,
-        })));
-    }
+    let primary_changed = apply_rule_mutation(&state, &target_id, &rs, req.action, &req.domain).await?;
+    let mut needs_file_reload = primary_changed && !matches!(rs.source, RuleSource::Inline { .. });
 
-    let path = state.resolve_rule_file_path(&target_id, &rs)?;
-    let file_mutex = state.path_mutex(&path);
-    let action = req.action;
-    let domain = req.domain.clone();
-    let changed = {
-        let _guard = file_mutex.lock().await;
-        let target = path.clone();
-        tokio::task::spawn_blocking(move || apply_quick_rule_action(&target, action, &domain))
-            .await
-            .map_err(|e| ApiError::Internal(format!("quick-action join error: {e}")))?
-            .map_err(|e| ApiError::BadRequest(format!("quick-action failed: {e}")))?
+    // Maintain mutual exclusivity between custom_direct and custom_proxy when assigning Direct / Proxy.
+    let opposite_id = if req.action == QuickRuleAction::Gray {
+        if target_id == cfg.preset_profile.custom_direct_rule_set {
+            Some(cfg.preset_profile.custom_proxy_rule_set.as_str())
+        } else if target_id == cfg.preset_profile.custom_proxy_rule_set {
+            Some(cfg.preset_profile.custom_direct_rule_set.as_str())
+        } else {
+            None
+        }
+    } else {
+        None
     };
 
-    let version = if changed {
+    let mut opposite_removed = false;
+    if let Some(opp_id) = opposite_id
+        && !opp_id.trim().is_empty()
+        && let Some(opp_rs) = cfg.rule_sets.get(opp_id)
+    {
+        opposite_removed = apply_rule_mutation(
+            &state,
+            opp_id,
+            opp_rs,
+            QuickRuleAction::Remove,
+            &req.domain,
+        )
+        .await?;
+        if opposite_removed && !matches!(opp_rs.source, RuleSource::Inline { .. }) {
+            needs_file_reload = true;
+        }
+    }
+
+    let version = if needs_file_reload {
         state.rules_registry().await.reload().await.version
     } else {
         state.rules_registry().await.snapshot().version
     };
 
+    // Always evict any stale cached responses (e.g. NXDOMAIN) for this domain.
+    let evicted_cache_entries = state.cache_manager().await.evict_domain(&req.domain).await;
+
     Ok(Json(serde_json::json!({
         "rule_set_id": target_id,
         "action": req.action,
         "domain": req.domain,
-        "changed": changed,
+        "changed": primary_changed || opposite_removed,
+        "opposite_removed": opposite_removed,
+        "evicted_cache_entries": evicted_cache_entries,
         "version": version,
     })))
 }

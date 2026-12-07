@@ -10,7 +10,7 @@ use haruka_api::{
 use haruka_cache::CacheManager;
 use haruka_pipeline::{
     CachePersistenceConfig, ConfigMode, HarukaConfig, PipelineRuntimeDeps, PresetProfile,
-    RuleSetConfig, RuleSetKind, RuleSource, compile_preset, compile_preset_to_config,
+    RuleSetConfig, RuleSetKind, RuleSource, compile_preset_for_config, compile_preset_to_config,
     validate_config,
 };
 use haruka_rules::{
@@ -196,6 +196,28 @@ pub fn build_starter_config() -> HarukaConfig {
             },
         },
     );
+    if !profile.custom_direct_rule_set.trim().is_empty() {
+        cfg.rule_sets.insert(
+            profile.custom_direct_rule_set.clone(),
+            RuleSetConfig {
+                kind: RuleSetKind::Domain,
+                source: RuleSource::File {
+                    path: "rules/direct.txt".to_string(),
+                },
+            },
+        );
+    }
+    if !profile.custom_proxy_rule_set.trim().is_empty() {
+        cfg.rule_sets.insert(
+            profile.custom_proxy_rule_set.clone(),
+            RuleSetConfig {
+                kind: RuleSetKind::Domain,
+                source: RuleSource::File {
+                    path: "rules/proxy.txt".to_string(),
+                },
+            },
+        );
+    }
 
     for rs in cfg.rule_sets.values_mut() {
         if let RuleSource::Geodata { file, .. } = &mut rs.source {
@@ -255,9 +277,35 @@ pub fn bootstrap_data_dir(
         HarukaConfig::from_yaml_str(&raw)?
     };
 
+    // Backfill custom_direct / custom_proxy on legacy configs without overwriting user listeners/upstreams.
+    let direct_id = cfg.preset_profile.custom_direct_rule_set.trim().to_string();
+    if !direct_id.is_empty() && !cfg.rule_sets.contains_key(&direct_id) {
+        cfg.rule_sets.insert(
+            direct_id,
+            RuleSetConfig {
+                kind: RuleSetKind::Domain,
+                source: RuleSource::File {
+                    path: "rules/direct.txt".to_string(),
+                },
+            },
+        );
+    }
+    let proxy_id = cfg.preset_profile.custom_proxy_rule_set.trim().to_string();
+    if !proxy_id.is_empty() && !cfg.rule_sets.contains_key(&proxy_id) {
+        cfg.rule_sets.insert(
+            proxy_id,
+            RuleSetConfig {
+                kind: RuleSetKind::Domain,
+                source: RuleSource::File {
+                    path: "rules/proxy.txt".to_string(),
+                },
+            },
+        );
+    }
+
     if cfg.mode == ConfigMode::Preset {
         cfg.pipelines
-            .insert("main".to_string(), compile_preset(&cfg.preset_profile));
+            .insert("main".to_string(), compile_preset_for_config(&cfg));
     }
 
     let report = validate_config(&cfg);
@@ -280,6 +328,14 @@ fn ensure_starter_rule_files(data_dir: &Path) -> Result<(), Box<dyn std::error::
     let adblock_path = data_dir.join("rules/adblock.txt");
     if !adblock_path.exists() {
         write_file_atomic(&adblock_path, "! HarukaDNS AdBlock rules\n")?;
+    }
+    let direct_path = data_dir.join("rules/direct.txt");
+    if !direct_path.exists() {
+        write_file_atomic(&direct_path, "# HarukaDNS custom direct domain rules\n")?;
+    }
+    let proxy_path = data_dir.join("rules/proxy.txt");
+    if !proxy_path.exists() {
+        write_file_atomic(&proxy_path, "# HarukaDNS custom proxy domain rules\n")?;
     }
 
     let geosite_path = data_dir.join("geosite.dat");
@@ -375,12 +431,121 @@ mod tests {
         assert!(dir.path().join("rules/hosts.txt").exists());
         assert!(dir.path().join("rules/redirect.txt").exists());
         assert!(dir.path().join("rules/adblock.txt").exists());
+        assert!(dir.path().join("rules/direct.txt").exists());
+        assert!(dir.path().join("rules/proxy.txt").exists());
         assert!(dir.path().join("geosite.dat").exists());
         assert!(dir.path().join("geoip.dat").exists());
+        assert!(cfg.rule_sets.contains_key("custom_direct"));
+        assert!(cfg.rule_sets.contains_key("custom_proxy"));
 
         let registry = RuleRegistry::new(dir.path(), cfg.rule_sets.clone());
         let report = futures_check_reload(&registry);
         assert!(!report.has_errors(), "starter rule sets should load cleanly: {report:?}");
+    }
+
+    #[test]
+    fn bootstrap_backfills_custom_direct_and_proxy_on_legacy_config_without_overwriting_user_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("config.yaml");
+
+        // Legacy preset config lacking custom_direct / custom_proxy fields & rule_sets.
+        let legacy_yaml = r#"version: 1
+mode: preset
+listeners:
+  - id: custom_udp
+    protocol: udp
+    listen: 127.0.0.1:15353
+    enabled: true
+    pipeline: main
+rule_sets:
+  hosts:
+    kind: hosts
+    source:
+      type: file
+      path: rules/hosts.txt
+  redirect:
+    kind: redirect
+    source:
+      type: file
+      path: rules/redirect.txt
+  adblock:
+    kind: adblock
+    source:
+      type: file
+      path: rules/adblock.txt
+  geosite_cn:
+    kind: domain
+    source:
+      type: geodata
+      file: geosite.dat
+      tag: cn
+  geosite_gfw:
+    kind: domain
+    source:
+      type: geodata
+      file: geosite.dat
+      tag: geolocation-!cn
+  geoip_cn:
+    kind: ip
+    source:
+      type: geodata
+      file: geoip.dat
+      tag: cn
+  geosite_apple:
+    kind: domain
+    source:
+      type: geodata
+      file: geosite.dat
+      tag: apple-cn
+  geosite_stream:
+    kind: domain
+    source:
+      type: geodata
+      file: geosite.dat
+      tag: category-entertainment
+upstream_groups:
+  cn:
+    upstreams:
+      - id: corp_dns
+        url: udp://10.0.0.53:53
+    strategy: concurrent
+    timeout_ms: 2500
+  overseas:
+    upstreams:
+      - id: cf
+        url: https://1.1.1.1/dns-query
+    strategy: concurrent
+    timeout_ms: 3500
+caches:
+  default_cache:
+    size: 1000
+preset_profile:
+  scenario: cn_split
+"#;
+        std::fs::write(&cfg_path, legacy_yaml).unwrap();
+
+        let cfg = bootstrap_data_dir(dir.path(), &cfg_path).unwrap();
+        assert!(dir.path().join("rules/direct.txt").exists());
+        assert!(dir.path().join("rules/proxy.txt").exists());
+
+        // Custom user listener and corporate upstream are untouched.
+        assert_eq!(cfg.listeners[0].listen, "127.0.0.1:15353");
+        assert_eq!(cfg.upstream_groups["cn"].upstreams[0].id, "corp_dns");
+
+        // Missing custom_direct and custom_proxy rule sets are backfilled and wired into DAG.
+        assert_eq!(cfg.preset_profile.custom_direct_rule_set, "custom_direct");
+        assert_eq!(cfg.preset_profile.custom_proxy_rule_set, "custom_proxy");
+        assert_eq!(
+            cfg.rule_sets.get("custom_direct").unwrap().kind,
+            RuleSetKind::Domain
+        );
+        assert_eq!(
+            cfg.rule_sets.get("custom_proxy").unwrap().kind,
+            RuleSetKind::Domain
+        );
+        let main_pipe = cfg.pipelines.get("main").unwrap();
+        assert!(main_pipe.nodes.iter().any(|n| n.id == "route_custom_direct"));
+        assert!(main_pipe.nodes.iter().any(|n| n.id == "route_custom_proxy"));
     }
 
     fn futures_check_reload(reg: &RuleRegistry) -> haruka_rules::ReloadReport {

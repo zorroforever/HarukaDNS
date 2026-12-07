@@ -424,6 +424,12 @@ export const ja: Record<MessageKey, string> = {
   "trace.actionBlock": "遮断",
   "trace.actionProxy": "プロキシ",
   "trace.actionDirect": "直接",
+  "trace.resolvedAnswersTitle": "解決結果 / Resolved Answers",
+  "trace.sourceCacheHit": "キャッシュヒット",
+  "trace.sourceCacheLazyHit": "キャッシュヒット (Lazy)",
+  "trace.sourceUpstream": "アップストリーム: {id}",
+  "trace.sourceRejected": "ルールブロック",
+  "trace.ttlLabel": "TTL {ttl}s",
   "trace.waterfallTitle": "ノード別ネスト Waterfall (Query Trace)",
   "trace.totalDuration": "合計 {ms} ms",
 };

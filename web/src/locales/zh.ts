@@ -422,6 +422,12 @@ export const zh = {
   "trace.actionBlock": "拉黑",
   "trace.actionProxy": "代理",
   "trace.actionDirect": "直连",
+  "trace.resolvedAnswersTitle": "解析结果 / Resolved Answers",
+  "trace.sourceCacheHit": "缓存命中",
+  "trace.sourceCacheLazyHit": "缓存命中 (Lazy)",
+  "trace.sourceUpstream": "上游: {id}",
+  "trace.sourceRejected": "规则拦截",
+  "trace.ttlLabel": "TTL {ttl}s",
   "trace.waterfallTitle": "节点级嵌套 Waterfall 瀑布流",
   "trace.totalDuration": "总耗时 {ms} ms",
 } as const;

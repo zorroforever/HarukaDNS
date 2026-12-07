@@ -314,6 +314,10 @@ pub struct PresetProfile {
     pub redirect_rule_set: String,
     #[serde(default = "default_adblock_rs")]
     pub adblock_rule_set: String,
+    #[serde(default = "default_custom_direct_rs")]
+    pub custom_direct_rule_set: String,
+    #[serde(default = "default_custom_proxy_rs")]
+    pub custom_proxy_rule_set: String,
     #[serde(default = "default_cn_domain_rs")]
     pub cn_domain_rule_set: String,
     #[serde(default = "default_gfw_domain_rs")]
@@ -368,6 +372,8 @@ impl PresetProfile {
             hosts_rule_set: default_hosts_rs(),
             redirect_rule_set: default_redirect_rs(),
             adblock_rule_set: default_adblock_rs(),
+            custom_direct_rule_set: default_custom_direct_rs(),
+            custom_proxy_rule_set: default_custom_proxy_rs(),
             cn_domain_rule_set: default_cn_domain_rs(),
             gfw_domain_rule_set: default_gfw_domain_rs(),
             cn_ip_rule_set: default_cn_ip_rs(),
@@ -569,6 +575,14 @@ fn default_redirect_rs() -> String {
 
 fn default_adblock_rs() -> String {
     "adblock".to_string()
+}
+
+fn default_custom_direct_rs() -> String {
+    "custom_direct".to_string()
+}
+
+fn default_custom_proxy_rs() -> String {
+    "custom_proxy".to_string()
 }
 
 fn default_cn_domain_rs() -> String {

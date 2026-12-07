@@ -44,6 +44,18 @@ function spanOutcomeColor(status: TraceSpan["status"]): string {
   }
 }
 
+function parseAnswerRecord(raw: string): { rtype?: string; value: string; ttl?: string } {
+  const parts = raw.trim().split(/\s+/);
+  if (parts.length >= 4 && /^\d+$/.test(parts[1])) {
+    return {
+      ttl: parts[1],
+      rtype: parts[2],
+      value: parts.slice(3).join(" "),
+    };
+  }
+  return { value: raw.trim() };
+}
+
 function SpanRow({
   span,
   totalUs,
@@ -260,16 +272,22 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
     label: string,
     action: QuickRuleAction,
     domain: string,
-    preferRuleSetKeywords?: string[]
+    preferRuleSetIds?: string[],
+    fallbackRuleSetId?: string
   ) => {
     setToast(null);
-    let targetRuleSetId: string | undefined;
-    if (preferRuleSetKeywords?.length) {
-      const matched = rules.find(
-        (r) =>
-          r.editable &&
-          preferRuleSetKeywords.some((kw) => r.id.toLowerCase().includes(kw))
-      );
+    let targetRuleSetId: string | undefined = fallbackRuleSetId;
+    if (preferRuleSetIds?.length) {
+      const exact = preferRuleSetIds
+        .map((kw) => rules.find((r) => r.editable && r.id.toLowerCase() === kw))
+        .find(Boolean);
+      const matched =
+        exact ??
+        rules.find(
+          (r) =>
+            r.editable &&
+            preferRuleSetIds.some((kw) => r.id.toLowerCase().includes(kw))
+        );
       if (matched) {
         targetRuleSetId = matched.id;
       }
@@ -300,6 +318,21 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
 
   const activeSummary = logs.find((l) => l.trace_id === selectedId) ?? selectedTrace;
   const activeDomain = selectedTrace?.qname ?? activeSummary?.qname ?? "";
+  const selectedCacheStatus = selectedTrace?.cache_status;
+  const selectedIsCacheHit = selectedCacheStatus === "hit" || selectedCacheStatus === "lazy_hit";
+  const selectedSourceLabel = selectedTrace
+    ? selectedIsCacheHit
+      ? selectedCacheStatus === "lazy_hit"
+        ? t("trace.sourceCacheLazyHit")
+        : t("trace.sourceCacheHit")
+      : selectedTrace.upstream_id
+      ? t("trace.sourceUpstream", { id: selectedTrace.upstream_id })
+      : selectedTrace.dropped
+      ? t("trace.silentDrop")
+      : selectedTrace.rejected
+      ? t("trace.sourceRejected")
+      : null
+    : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -544,7 +577,9 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => void runQuickAction(t("trace.actionAllow"), "allow", activeDomain)}
+                      onClick={() =>
+                        void runQuickAction(t("trace.actionAllow"), "allow", activeDomain, ["adblock"], "adblock")
+                      }
                       className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
                     >
                       <ShieldCheck className="h-3.5 w-3.5" />
@@ -552,7 +587,9 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void runQuickAction(t("trace.actionBlock"), "block", activeDomain)}
+                      onClick={() =>
+                        void runQuickAction(t("trace.actionBlock"), "block", activeDomain, ["adblock"], "adblock")
+                      }
                       className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-rose-600 dark:text-rose-400"
                     >
                       <ShieldBan className="h-3.5 w-3.5" />
@@ -561,7 +598,13 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                     <button
                       type="button"
                       onClick={() =>
-                        void runQuickAction(t("trace.actionProxy"), "gray", activeDomain, ["gfw", "proxy", "overseas"])
+                        void runQuickAction(
+                          t("trace.actionProxy"),
+                          "gray",
+                          activeDomain,
+                          ["custom_proxy", "proxy", "gfw", "overseas"],
+                          "custom_proxy"
+                        )
                       }
                       className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400"
                     >
@@ -570,22 +613,93 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const hasDirectDomainSet = rules.some(
-                          (r) => r.editable && (r.id.includes("cn") || r.id.includes("direct"))
-                        );
+                      onClick={() =>
                         void runQuickAction(
                           t("trace.actionDirect"),
-                          hasDirectDomainSet ? "gray" : "remove",
+                          "gray",
                           activeDomain,
-                          ["cn", "direct"]
-                        );
-                      }}
+                          ["custom_direct", "direct", "cn"],
+                          "custom_direct"
+                        )
+                      }
                       className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-sky-600 dark:text-sky-400"
                     >
                       <Zap className="h-3.5 w-3.5" />
                       {t("trace.actionDirect")}
                     </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Resolved Answers Badge Strip */}
+              <div
+                className="flex flex-col gap-2 rounded-2xl border p-3.5"
+                style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold tracking-wide" style={{ color: "var(--ink-secondary)" }}>
+                    {t("trace.resolvedAnswersTitle")}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedSourceLabel && (
+                      <span
+                        className={[
+                          "rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium",
+                          selectedIsCacheHit
+                            ? "border-amber-500/35 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                            : selectedTrace.dropped || selectedTrace.rejected
+                            ? "border-rose-500/35 bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                            : "border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-300",
+                        ].join(" ")}
+                      >
+                        {selectedSourceLabel}
+                      </span>
+                    )}
+                    {selectedIsCacheHit && selectedTrace.upstream_id && (
+                      <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-600 dark:text-sky-300">
+                        {t("trace.sourceUpstream", { id: selectedTrace.upstream_id })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {(selectedTrace.answers ?? []).length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {(selectedTrace.answers ?? []).map((rawAns, idx) => {
+                      const parsed = parseAnswerRecord(rawAns);
+                      const isAddr = parsed.rtype === "A" || parsed.rtype === "AAAA" || !parsed.rtype;
+                      return (
+                        <div
+                          key={`${rawAns}-${idx}`}
+                          title={rawAns}
+                          className={[
+                            "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[12px]",
+                            isAddr
+                              ? "border-emerald-500/35 bg-emerald-500/14 text-emerald-700 dark:text-emerald-300"
+                              : "border-cyan-500/35 bg-cyan-500/14 text-cyan-700 dark:text-cyan-300",
+                          ].join(" ")}
+                        >
+                          {parsed.rtype && (
+                            <span className="rounded bg-black/10 px-1.5 py-0.5 text-[10px] font-bold dark:bg-white/15">
+                              {parsed.rtype}
+                            </span>
+                          )}
+                          <span className="font-semibold select-all">{parsed.value}</span>
+                          {parsed.ttl && (
+                            <span className="text-[10px] opacity-80">
+                              {t("trace.ttlLabel", { ttl: parsed.ttl })}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/12 px-2.5 py-1 font-mono text-[12px] font-semibold text-rose-600 dark:text-rose-400">
+                      {selectedTrace.dropped ? t("trace.silentDrop") : selectedTrace.rcode ?? t("trace.emptyAnswer")}
+                      {selectedSourceLabel ? ` · ${selectedSourceLabel}` : ""}
+                    </span>
                   </div>
                 )}
               </div>

@@ -51,6 +51,8 @@ fn build_test_config(data_dir: &Path, upstream_addr: SocketAddr) -> HarukaConfig
     std::fs::write(data_dir.join("rules/hosts.txt"), "10.10.10.10 static.local\n").unwrap();
     std::fs::write(data_dir.join("rules/redirect.txt"), "").unwrap();
     std::fs::write(data_dir.join("rules/adblock.txt"), "").unwrap();
+    std::fs::write(data_dir.join("rules/direct.txt"), "").unwrap();
+    std::fs::write(data_dir.join("rules/proxy.txt"), "").unwrap();
 
     let profile = PresetProfile {
         dns_leak_guard: false,
@@ -96,6 +98,24 @@ fn build_test_config(data_dir: &Path, upstream_addr: SocketAddr) -> HarukaConfig
             kind: RuleSetKind::Adblock,
             source: RuleSource::File {
                 path: "rules/adblock.txt".into(),
+            },
+        },
+    );
+    rule_sets.insert(
+        profile.custom_direct_rule_set.clone(),
+        RuleSetConfig {
+            kind: RuleSetKind::Domain,
+            source: RuleSource::File {
+                path: "rules/direct.txt".into(),
+            },
+        },
+    );
+    rule_sets.insert(
+        profile.custom_proxy_rule_set.clone(),
+        RuleSetConfig {
+            kind: RuleSetKind::Domain,
+            source: RuleSource::File {
+                path: "rules/proxy.txt".into(),
             },
         },
     );

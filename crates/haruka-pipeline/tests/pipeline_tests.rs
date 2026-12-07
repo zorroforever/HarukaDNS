@@ -2059,3 +2059,75 @@ async fn executor_error_paths_record_error_span_and_finalize_trace() {
     assert_eq!(ctx.trace.spans[1].node_id, "redirect");
     assert_eq!(ctx.trace.spans[1].status, SpanStatus::Error);
 }
+
+#[tokio::test]
+async fn custom_direct_and_custom_proxy_override_geosite_cn_and_fallback() {
+    // Legacy PresetProfile YAML missing `custom_direct_rule_set` & `custom_proxy_rule_set` defaults cleanly.
+    let legacy_profile: PresetProfile =
+        serde_yaml_ng::from_str("scenario: cn_split\n").expect("deserialize legacy PresetProfile");
+    assert_eq!(legacy_profile.custom_direct_rule_set, "custom_direct");
+    assert_eq!(legacy_profile.custom_proxy_rule_set, "custom_proxy");
+
+    let graph = compile_preset(&legacy_profile);
+    let mut rules = MockRules::default();
+    // Put a CN domain in `geosite_cn` AND in `custom_proxy` -> `custom_proxy` must win!
+    rules
+        .domains
+        .insert("geosite_cn".into(), HashSet::from(["override-proxy.cn".into()]));
+    rules
+        .domains
+        .insert("custom_proxy".into(), HashSet::from(["override-proxy.cn".into()]));
+    // Put an intranet domain in `custom_direct` -> goes straight to `cn` without GeoIP rejection.
+    rules
+        .domains
+        .insert("custom_direct".into(), HashSet::from(["git.corp.internal".into()]));
+    rules.ips.insert(
+        "geoip_cn".into(),
+        HashSet::from([IpAddr::V4(Ipv4Addr::new(114, 114, 114, 114))]),
+    );
+
+    let mut up = MockUpstreams::new();
+    up.set_default(
+        "cn",
+        MockUpstreamBehavior {
+            delay_ms: 0,
+            ips: vec![IpAddr::V4(Ipv4Addr::new(10, 20, 30, 40))],
+            ttl: 60,
+            fail: false,
+            upstream_id: "corp_cn".into(),
+        },
+    );
+    up.set_default(
+        "overseas",
+        MockUpstreamBehavior {
+            delay_ms: 0,
+            ips: vec![IpAddr::V4(Ipv4Addr::new(198, 51, 100, 88))],
+            ttl: 300,
+            fail: false,
+            upstream_id: "overseas_cf".into(),
+        },
+    );
+
+    let deps = PipelineRuntimeDeps::new(
+        Arc::new(rules),
+        Arc::new(MockCache::default()),
+        Arc::new(up),
+    );
+    let exec = PipelineExecutor::try_new("main", graph, deps).unwrap();
+
+    // 1. custom_direct hits CN upstream directly with private IP (no GeoIP rejection).
+    let mut ctx_direct = make_ctx("git.corp.internal", RecordType::A, IpAddr::V4(Ipv4Addr::LOCALHOST));
+    exec.execute(&mut ctx_direct).await.unwrap();
+    assert_eq!(
+        extract_response_ips(ctx_direct.response.as_ref().unwrap()),
+        vec![IpAddr::V4(Ipv4Addr::new(10, 20, 30, 40))]
+    );
+
+    // 2. custom_proxy overrides geosite_cn and routes to overseas upstream.
+    let mut ctx_proxy = make_ctx("override-proxy.cn", RecordType::A, IpAddr::V4(Ipv4Addr::LOCALHOST));
+    exec.execute(&mut ctx_proxy).await.unwrap();
+    assert_eq!(
+        extract_response_ips(ctx_proxy.response.as_ref().unwrap()),
+        vec![IpAddr::V4(Ipv4Addr::new(198, 51, 100, 88))]
+    );
+}

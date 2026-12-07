@@ -926,3 +926,89 @@ async fn inspector_preserves_extended_rcode_above_15_without_truncation() {
     assert_eq!(page.total, 1);
     assert_eq!(page.entries[0].rcode, "BADCOOKIE");
 }
+
+#[tokio::test]
+async fn evict_domain_removes_all_qtypes_and_scopes_for_target_domain_only() {
+    let dir = tempdir().unwrap();
+    let mut cfgs = std::collections::BTreeMap::new();
+    cfgs.insert(
+        "c1".to_string(),
+        CacheConfig {
+            size: 1000,
+            lazy_ttl_secs: 600,
+            lazy_return_ttl_secs: 5,
+            prefetch: true,
+            scope_by: vec![
+                CacheScopeKey::PipelineNode,
+                CacheScopeKey::ClientSubnet,
+                CacheScopeKey::Protocol,
+            ],
+            persistence: None,
+        },
+    );
+    cfgs.insert("c2".to_string(), CacheConfig::default());
+
+    let mgr = CacheManager::from_configs(dir.path(), &cfgs);
+    let c1 = mgr.get_cache("c1").unwrap();
+    let c2 = mgr.get_cache("c2").unwrap();
+
+    let ctx_a1 = make_ctx(
+        "git.corp.local",
+        RecordType::A,
+        IpAddr::V4(Ipv4Addr::new(10, 0, 1, 5)),
+        InboundProtocol::Udp,
+    );
+    let ctx_a2 = make_ctx(
+        "git.corp.local",
+        RecordType::A,
+        IpAddr::V4(Ipv4Addr::new(10, 0, 2, 5)),
+        InboundProtocol::Doh,
+    );
+    let ctx_aaaa = make_ctx(
+        "git.corp.local",
+        RecordType::AAAA,
+        IpAddr::V4(Ipv4Addr::new(10, 0, 1, 5)),
+        InboundProtocol::Udp,
+    );
+    let ctx_other = make_ctx(
+        "keep.example.com",
+        RecordType::A,
+        IpAddr::V4(Ipv4Addr::new(10, 0, 1, 5)),
+        InboundProtocol::Udp,
+    );
+
+    let nx_msg = build_nxdomain(&ctx_a1.request);
+    let ok_msg = make_a_response("keep.example.com", Ipv4Addr::new(93, 184, 216, 34), 120);
+
+    c1.put("node_a", &ctx_a1, &nx_msg).await.unwrap();
+    c1.put("node_b", &ctx_a2, &nx_msg).await.unwrap();
+    c1.put("node_a", &ctx_aaaa, &nx_msg).await.unwrap();
+    c1.put("node_a", &ctx_other, &ok_msg).await.unwrap();
+    c2.put("node_c", &ctx_a1, &nx_msg).await.unwrap();
+
+    // Case-insensitive + trailing dot normalization removes all 4 entries for `git.corp.local`.
+    let removed = mgr.evict_domain("  Git.Corp.LOCAL. ").await;
+    assert_eq!(removed, 4);
+
+    assert!(matches!(
+        c1.get_with_background_refresh("node_a", &ctx_a1).await.unwrap(),
+        CacheLookupResult::Miss
+    ));
+    assert!(matches!(
+        c1.get_with_background_refresh("node_b", &ctx_a2).await.unwrap(),
+        CacheLookupResult::Miss
+    ));
+    assert!(matches!(
+        c1.get_with_background_refresh("node_a", &ctx_aaaa).await.unwrap(),
+        CacheLookupResult::Miss
+    ));
+    assert!(matches!(
+        c2.get_with_background_refresh("node_c", &ctx_a1).await.unwrap(),
+        CacheLookupResult::Miss
+    ));
+    // Unrelated domain remains fresh.
+    assert!(matches!(
+        c1.get_with_background_refresh("node_a", &ctx_other).await.unwrap(),
+        CacheLookupResult::Fresh { .. }
+    ));
+}
