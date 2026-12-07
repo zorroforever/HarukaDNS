@@ -1,62 +1,87 @@
+<div align="center">
+
 # HarukaDNS
 
-基于 **Rust** 自研的全协议智能分流、多级管道与可观测 DNS 引擎，内嵌 **液态玻璃（Liquid Glass）** 图形化 Web 控制台单二进制交付。
+**A high-performance, full-protocol Rust DNS router & multi-stage pipeline engine with an embedded Liquid Glass Web Console.**
 
-## 核心特性
+English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
-- **全协议入站与出站**
-  - 入站：Do53（UDP / TCP 流水线）、DoT（RFC 7858）、DoH（RFC 8484 GET/POST）、DoQ（RFC 9250）
-  - 出站：UDP（`TC=1` 自动回退 TCP）、TCP / TCP-Pipeline、DoT、DoH（H2/H1）、DoH3（QUIC）、DoQ，支持独立 Bootstrap DNS 与 **SOCKS5（含 RFC 1929 账密鉴权）/ HTTP CONNECT 代理隧道**
-- **双模分流引擎（快捷预设 + 可视化 DAG 画布）**
-  - **快捷场景模式**：内置 `CN / 海外智能分流`、`家庭仅 IPv4 透明分流`、`防 DNS 泄漏严控`、`广告净化` 等一键预设，支持彻底剥离 AAAA、拦截 Type 65（HTTPS/SVCB）、Apple 100ms 竞速、流媒体独立分流、Cloudflare IP 洗牌优选与 ECS
-  - **自定义 DAG 画布（`@xyflow/react`）**：10 类标准节点（`entry` / `hosts` / `redirect` / `cache` / `rule_router` / `reject` / `upstream_pool` / `fallback_race` / `response_modifier` / `accept`）自由拖拽与连线，Kahn + 三色 DFS 环路校验，支持 `ArcSwap` 零停机热重载
-- **高性能规则与策略隔离多级缓存**
-  - 纯 Rust `prost` 直读 V2Ray `geosite.dat` / `geoip.dat`（零 `geo2txt` / `protoc` 依赖）、标签后缀 Trie、IPv4/IPv6 前缀树、AdBlock（`@@` 放行优先）、Hosts/Redirect 与 `notify` 文件热监听
-  - `moka` 多级缓存：策略作用域隔离（`qname`/`qtype`/`ecs_subnet`/`pipeline_node`/`client_cidr`）、Lazy 乐观缓存、RAII 异步 Singleflight 防击穿、热点主动 Prefetch、纯 Rust 压缩持久化（`cache.dump`）与实时分页检视/单条刷新驱逐
-- **全链路可观测与液态玻璃控制台**
-  - 内置 Argon2id + HS256 JWT + Scoped 静态 API Token（`hk_live_...`）鉴权
-  - 实时 WebSocket 遥测流、上游主动健康拨测、逐节点嵌套 **Waterfall Query Trace** 瀑布流与一键加白/拉黑
-  - 冰川浅色 / 曜石深色液态玻璃双主题，Chromium 渐进式 SVG 折射 + Safari/Firefox 高饱和磨砂降级 + `prefers-reduced-transparency` / `prefers-reduced-motion` 无障碍支持
+[![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange?logo=rust)](https://www.rust-lang.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Protocols](https://img.shields.io/badge/DNS-Do53%20%7C%20DoT%20%7C%20DoH%20%7C%20DoQ-0071e3)](#features)
 
-## 架构概览
+</div>
 
-完整架构与 API 契约见 [docs/architecture.md](docs/architecture.md)。
+---
 
-```text
-HarukaDNS/
-├── crates/
-│   ├── haruka-proto/      # DNS 编解码、EDNS0/ECS、Type65/AAAA 剥离、QueryContext & TraceSpan
-│   ├── haruka-pipeline/   # 10 类 DAG IR、环路/可达性校验、Preset 编译器与异步执行器
-│   ├── haruka-rules/      # 纯 Rust GeoData、SuffixTrie、IP 前缀树、AdBlock/Hosts/Redirect、ArcSwap 热重载
-│   ├── haruka-cache/      # 策略隔离缓存、Lazy/Singleflight/Prefetch、持久化与检视 API
-│   ├── haruka-upstream/   # 全协议出站传输层、Bootstrap、SOCKS5/HTTP 代理、3 策略池与探针
-│   ├── haruka-server/     # Do53/DoT/DoH/DoQ 入站监听与 ArcSwap<RuntimeSnapshot>
-│   ├── haruka-api/        # REST + WebSocket + Argon2/JWT/Token 鉴权 + rust-embed SPA
-│   └── haruka-dns/        # 主二进制入口、CLI、数据目录自动引导与优雅停机
-├── web/                   # React 19 + TS + Vite + Tailwind v4 + @xyflow/react 液态玻璃控制台
-├── Dockerfile             # Bun + cargo-chef Rust 多阶段单二进制构建
-└── compose.yaml           # Docker Compose 部署模板
+## Overview
+
+**HarukaDNS** is a self-contained, single-binary DNS server written in **Rust** (zero GC, ultra-low memory footprint) with a modern **Liquid Glass** graphical Web Console embedded directly into the executable (`rust-embed`).
+
+Inspired by split-DNS workflows such as `mosdns` / `luci-app-mosdns`, HarukaDNS removes OpenWrt/YAML friction by unifying **one-click scenario presets** and a **visual draggable DAG pipeline studio** (`@xyflow/react`) over one declarative configuration IR, backed by zero-downtime `ArcSwap` hot reload, real-time Waterfall Query Trace, and a live Cache Inspector.
+
+## Features
+
+### Full-Protocol DNS Stack
+- **Inbound**: Do53 (`UDP` + pipelined `TCP`), DoT (RFC 7858), DoH (RFC 8484 `GET`/`POST`), and DoQ (RFC 9250).
+- **Outbound**: `UDP` (automatic TCP fallback on `TC=1`), `TCP` / `TCP-Pipeline`, `DoT`, `DoH` (HTTP/2 & HTTP/1.1), `DoH3` (HTTP/3 over QUIC), and `DoQ`.
+- **Proxy Tunneling & Bootstrap**: Independent Bootstrap DNS per group; outbound **SOCKS5** (with RFC 1929 username/password auth) and **HTTP CONNECT** (Basic Auth) tunneling.
+- **Dispatch Strategies**: `concurrent` racing, `fastest` (EWMA RTT with automatic degradation), and `sequential` failover, with active health probing.
+
+### Dual-Mode Routing Engine (Preset + Visual DAG)
+- **Quick Scenario Presets**: One-click profiles (`CN / Overseas Smart Split`, `IPv4-Only Transparent Proxy`, `Strict Anti-DNS-Leak`, `Speed Cache + AdBlock`), complete with `strip_aaaa` / `prefer_ipv4`, Type 65 (`HTTPS`/`SVCB`) blocking, Apple domain racing, streaming split, Cloudflare IP optimization (Fisher-Yates shuffle), and EDNS Client Subnet (ECS).
+- **Visual DAG Pipeline Studio**: 10 composable node types (`entry`, `hosts`, `redirect`, `cache`, `rule_router`, `reject`, `upstream_pool`, `fallback_race`, `response_modifier`, `accept`), Kahn + 3-color DFS cycle detection, lossless UI coordinate sync, and zero-downtime `ArcSwap` hot reload.
+
+### High-Performance Rules & Scoped Multi-Tier Cache
+- **Pure-Rust Rule Engine**: Reads V2Ray `geosite.dat` and `geoip.dat` directly in memory via `prost` (no external `geo2txt` or `protoc` required), label-reversed Suffix Trie, unified IPv4/IPv6 Longest-Prefix-Match trie, AdBlock (`@@` allowlist precedence), Hosts, Redirect, and `notify` hot file watcher.
+- **Scoped Multi-Tier Cache**: Policy-isolated cache keys (`qname`, `qtype`, `ecs_subnet`, `pipeline_node`, `client_cidr`, `dnssec_flags`), Lazy Cache (serve stale with short TTL + async refresh), RAII async Singleflight stampede protection, proactive hotspot Prefetch, compressed disk persistence (`cache.dump`), and live search/refresh/evict API.
+
+### Liquid Glass Web Console & Security
+- **Three-Tier Optical Liquid Glass UI**: Glacier Light & Obsidian Dark themes, progressive Chromium SVG refraction with graceful Safari/Firefox fallback, WCAG AA high-contrast data surfaces, `prefers-reduced-motion` & `prefers-reduced-transparency` accessibility support, and full mobile responsiveness.
+- **Full Observability**: Real-time WebSocket metrics/logs stream, interactive DNS probe, nested **Waterfall Query Trace** (showing `fallback_race` winner/loser spans), and one-click allow/block quick actions.
+- **Built-in Auth**: First-run setup wizard, Argon2id password hashing, HS256 JWT sessions (`HttpOnly` Cookie + Bearer), and SHA-256 hashed scoped static API Tokens (`hk_live_...` with `read` / `write` / `cache` scopes).
+
+## Architecture
+
+See [docs/architecture.md](docs/architecture.md) for the full technical design and API contract.
+
+```mermaid
+flowchart LR
+    C["Clients (Do53 / DoT / DoH / DoQ)"] --> S["haruka-server (ArcSwap Snapshot)"]
+    S --> P["haruka-pipeline (10-Node DAG Executor)"]
+    P --> R["haruka-rules (GeoSite / GeoIP / AdBlock)"]
+    P --> CA["haruka-cache (Scoped Lazy / Singleflight / Prefetch)"]
+    P --> U["haruka-upstream (Do53 / DoT / DoH / DoH3 / DoQ + Proxy)"]
+    S -.-> O["haruka-api (Metrics / Waterfall Trace / Auth / WS)"]
+    W["Liquid Glass Web Console (rust-embed)"] <--> O
 ```
 
-## 快速开始
+## Quick Start
 
-### 1. 本地源码构建与运行
+### Option 1: Build from Source (Single Binary)
+
+Prerequisites: **Rust 1.88+** and **Bun 1.3+** (or Node.js 22+).
 
 ```bash
-# 构建前端（产出 web/dist，由 haruka-api build.rs 自动内嵌）
+# 1. Build the embedded Liquid Glass Web Console
 cd web && bun install && bun run build && cd ..
 
-# 构建并启动单二进制
+# 2. Build and run the single binary
 cargo build --release --bin haruka-dns
 ./target/release/haruka-dns --data-dir ./data --api-listen 127.0.0.1:9090
 ```
 
-首次启动会自动初始化 `./data/config.yaml` 与规则目录，访问 `http://127.0.0.1:9090/` 完成管理员引导设置即可使用；默认 Do53 监听 `0.0.0.0:5335`（可供 iStoreOS / OpenWrt 的 `dnsmasq` 作为上游旁挂接入）。
+Open `http://127.0.0.1:9090/` in your browser to complete the first-run admin setup.  
+By default, Do53 listens on `0.0.0.0:5335` (ready to be used as an upstream for OpenWrt / iStoreOS `dnsmasq`).
 
-### 2. Docker Compose 部署
+### Option 2: Docker Compose
 
 ```bash
 docker compose up -d --build
 ```
 
-默认将控制台绑定于 `127.0.0.1:9090`（推荐经 Caddy / Nginx 反向代理提供 HTTPS），持久化数据挂载于 `./data`。
+The default [compose.yaml](compose.yaml) binds the Web Console to `127.0.0.1:9090` (recommended behind Caddy / Nginx for HTTPS) and persists configuration, rules, and cache snapshots in `./data`.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
