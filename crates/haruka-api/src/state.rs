@@ -12,8 +12,8 @@ use haruka_cache::{
     ScopedCacheKey,
 };
 use haruka_pipeline::{
-    ConfigMode, HarukaConfig, PipelineRuntimeDeps, RuleSetConfig, RuleSource, compile_preset,
-    validate_config,
+    CacheLookupResult, CacheProvider, ConfigMode, HarukaConfig, PipelineExecutor, PipelineResult,
+    PipelineRuntimeDeps, RuleSetConfig, RuleSource, compile_preset, validate_config,
 };
 use haruka_proto::{DnsPacket, InboundProtocol, QueryContext};
 use haruka_rules::{
@@ -304,11 +304,42 @@ impl RuntimeCacheRefresher {
     }
 }
 
+/// No-op cache provider used during background/manual cache refreshes so re-running
+/// the real routing pipeline obeys all split-DNS rules (`custom_direct`, `custom_proxy`,
+/// `geosite_cn`, `fallback`, `response_modifier`) without recursing back into the cache.
+struct BypassCacheProvider;
+
+#[async_trait]
+impl CacheProvider for BypassCacheProvider {
+    async fn get(
+        &self,
+        _cache_id: &str,
+        _node_id: &str,
+        _ctx: &QueryContext,
+    ) -> PipelineResult<CacheLookupResult> {
+        Ok(CacheLookupResult::Miss)
+    }
+
+    async fn put(
+        &self,
+        _cache_id: &str,
+        _node_id: &str,
+        _ctx: &QueryContext,
+        _response: &Message,
+    ) -> PipelineResult<()> {
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl CacheRefreshCallback for RuntimeCacheRefresher {
     async fn refresh(&self, key: &ScopedCacheKey) -> CacheResult<Option<(Message, Option<String>)>> {
         let snap = self.runtime.load_full();
-        let Some(group_id) = pick_refresh_upstream_group(&snap.config) else {
+        let Some(executor) = snap
+            .executors
+            .get("main")
+            .or_else(|| snap.executors.values().next())
+        else {
             return Ok(None);
         };
 
@@ -320,31 +351,34 @@ impl CacheRefreshCallback for RuntimeCacheRefresher {
             .map(|(ip, _)| ip)
             .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
         let mut ctx = QueryContext::from_message(
-            req.clone(),
+            req,
             client_ip,
             key.protocol.unwrap_or(InboundProtocol::InternalTest),
         )
         .map_err(|e| CacheError::Refresh(e.to_string()))?;
         ctx.ecs = key.ecs_subnet;
 
-        let resp = snap
-            .deps
-            .upstreams
-            .query(&group_id, &req, &ctx)
+        let bypass_deps = PipelineRuntimeDeps::new(
+            Arc::clone(&snap.deps.rules),
+            Arc::new(BypassCacheProvider),
+            Arc::clone(&snap.deps.upstreams),
+        );
+        let refresh_executor =
+            PipelineExecutor::new_unchecked(executor.graph().clone(), bypass_deps)
+                .map_err(|e| CacheError::Refresh(e.to_string()))?;
+
+        refresh_executor
+            .execute(&mut ctx)
             .await
             .map_err(|e| CacheError::Refresh(e.to_string()))?;
-        Ok(Some((resp.message, Some(resp.upstream_id))))
-    }
-}
 
-fn pick_refresh_upstream_group(cfg: &HarukaConfig) -> Option<String> {
-    if cfg.upstream_groups.contains_key(&cfg.preset_profile.overseas_upstream_group) {
-        return Some(cfg.preset_profile.overseas_upstream_group.clone());
+        if ctx.dropped {
+            return Ok(None);
+        }
+
+        let upstream_id = ctx.tags.get("upstream_id").cloned();
+        Ok(ctx.response.map(|msg| (msg, upstream_id)))
     }
-    if cfg.upstream_groups.contains_key(&cfg.preset_profile.cn_upstream_group) {
-        return Some(cfg.preset_profile.cn_upstream_group.clone());
-    }
-    cfg.upstream_groups.keys().next().cloned()
 }
 
 pub async fn start_background_handles(
