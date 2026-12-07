@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="HarukaDNS Logo">
+  <defs>
+    <!-- Soft outer elevation shadow -->
+    <filter id="outerShadow" x="-15%" y="-12%" width="130%" height="134%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#0a2540" flood-opacity="0.24" />
+    </filter>
+
+    <!-- Subtle inner glow for routing paths -->
+    <filter id="beamGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <!-- Squircle clip -->
+    <clipPath id="squircleClip">
+      <rect x="20" y="16" width="216" height="216" rx="52" ry="52" />
+    </clipPath>
+
+    <!-- Primary Liquid Glass base gradient -->
+    <linearGradient id="glassBody" x1="12%" y1="6%" x2="88%" y2="94%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="46%" stop-color="#0071e3" />
+      <stop offset="100%" stop-color="#3730a3" />
+    </linearGradient>
+
+    <!-- Ambient optical caustics inside the glass -->
+    <radialGradient id="causticTopLeft" cx="24%" cy="18%" r="58%">
+      <stop offset="0%" stop-color="#bae6fd" stop-opacity="0.72" />
+      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="causticBottomRight" cx="78%" cy="84%" r="54%">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.48" />
+      <stop offset="55%" stop-color="#06b6d4" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Top specular glass reflection -->
+    <linearGradient id="topSheen" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.58" />
+      <stop offset="42%" stop-color="#ffffff" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Crisp specular rim stroke -->
+    <linearGradient id="rimStroke" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.88" />
+      <stop offset="45%" stop-color="#bae6fd" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.46" />
+    </linearGradient>
+
+    <!-- Crystal prism fill -->
+    <linearGradient id="prismFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92" />
+      <stop offset="55%" stop-color="#e0f2fe" stop-opacity="0.62" />
+      <stop offset="100%" stop-color="#7dd3fc" stop-opacity="0.45" />
+    </linearGradient>
+
+    <!-- Split route beam gradients -->
+    <linearGradient id="routeUpper" x1="0%" y1="50%" x2="100%" y2="20%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#a7f3d0" stop-opacity="0.98" />
+    </linearGradient>
+
+    <linearGradient id="routeLower" x1="0%" y1="50%" x2="100%" y2="80%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#bae6fd" stop-opacity="0.98" />
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Liquid Glass Squircle -->
+  <g filter="url(#outerShadow)">
+    <g clip-path="url(#squircleClip)">
+      <rect x="20" y="16" width="216" height="216" rx="52" ry="52" fill="url(#glassBody)" />
+      <rect x="20" y="16" width="216" height="216" fill="url(#causticTopLeft)" />
+      <rect x="20" y="16" width="216" height="216" fill="url(#causticBottomRight)" />
+
+      <!-- Curved top glass specular highlight -->
+      <path d="M 20 16 H 236 V 96 C 182 118, 74 118, 20 96 Z" fill="url(#topSheen)" />
+
+      <!-- Subtle frosted inner halo ring -->
+      <circle cx="128" cy="124" r="76" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5" />
+    </g>
+
+    <!-- Crisp 2px specular glass rim -->
+    <rect x="21" y="17" width="214" height="214" rx="51" ry="51" fill="none" stroke="url(#rimStroke)" stroke-width="2.2" />
+  </g>
+
+  <!-- Split-DNS Optical Prism & Routing Paths -->
+  <g filter="url(#beamGlow)">
+    <!-- Incoming DNS beam -->
+    <path d="M 60 124 H 104" fill="none" stroke="#ffffff" stroke-width="8.5" stroke-linecap="round" stroke-opacity="0.95" />
+
+    <!-- Upper split path (Domestic / Fast Cache) -->
+    <path d="M 142 124 C 158 124, 160 88, 190 88" fill="none" stroke="url(#routeUpper)" stroke-width="8" stroke-linecap="round" />
+
+    <!-- Lower split path (Overseas Encrypted DoH/DoQ) -->
+    <path d="M 142 124 C 158 124, 160 160, 190 160" fill="none" stroke="url(#routeLower)" stroke-width="8" stroke-linecap="round" />
+
+    <!-- Endpoint nodes -->
+    <circle cx="60" cy="124" r="8.5" fill="#ffffff" />
+    <circle cx="192" cy="88" r="9.5" fill="#a7f3d0" stroke="#ffffff" stroke-width="2.5" />
+    <circle cx="192" cy="160" r="9.5" fill="#bae6fd" stroke="#ffffff" stroke-width="2.5" />
+  </g>
+
+  <!-- Central Crystal Liquid-Glass Diamond Prism -->
+  <g>
+    <polygon
+      points="124,84 156,124 124,164 92,124"
+      fill="url(#prismFill)"
+      stroke="#ffffff"
+      stroke-width="2.4"
+      stroke-linejoin="round"
+    />
+    <!-- Internal crystal facet lines -->
+    <polyline points="124,84 124,164" fill="none" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.6" />
+    <polyline points="92,124 156,124" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.4" />
+    <polygon points="124,84 156,124 124,124" fill="#ffffff" fill-opacity="0.22" />
+    <circle cx="124" cy="124" r="5" fill="#ffffff" />
+  </g>
+</svg>

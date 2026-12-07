@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/harukadns-icon.svg" width="112" height="112" alt="HarukaDNS Icon" />
+
 # HarukaDNS
 
 **Rust 製フルプロトコル対応スプリット DNS・多段パイプラインエンジン（Liquid Glass Web コンソール内蔵・シングルバイナリ）。**

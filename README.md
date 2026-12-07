@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/harukadns-icon.svg" width="112" height="112" alt="HarukaDNS Icon" />
+
 # HarukaDNS
 
 **A high-performance, full-protocol Rust DNS router & multi-stage pipeline engine with an embedded Liquid Glass Web Console.**

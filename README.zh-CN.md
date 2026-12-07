@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/harukadns-icon.svg" width="112" height="112" alt="HarukaDNS Icon" />
+
 # HarukaDNS
 
 **基于 Rust 自研的全协议智能分流、多级管道 DNS 引擎，内嵌液态玻璃（Liquid Glass）图形化控制台。**
