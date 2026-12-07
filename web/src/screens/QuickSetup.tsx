@@ -13,6 +13,9 @@ import {
   Globe,
   Plus,
   Trash2,
+  KeyRound,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { api, ApiClientError } from "../lib/api";
 import type {
@@ -21,7 +24,10 @@ import type {
   PipelineGraph,
   PresetProfile,
   PresetScenario,
+  ProxyConfig,
   ProxyKind,
+  UpstreamEndpointConfig,
+  UpstreamGroupConfig,
   UpstreamStrategy,
   ValidationReport,
 } from "../types/api";
@@ -93,6 +99,43 @@ const SCENARIO_CARDS: {
   },
 ];
 
+const CN_UPSTREAM_TEMPLATES: { label: string; id: string; url: string }[] = [
+  { label: "阿里 DoH", id: "alidns_doh", url: "https://dns.alidns.com/dns-query" },
+  { label: "阿里 DoQ", id: "alidns_doq", url: "quic://dns.alidns.com:853" },
+  { label: "腾讯 DoH", id: "dnspod_doh", url: "https://doh.pub/dns-query" },
+  { label: "阿里 UDP", id: "alidns_udp", url: "udp://223.5.5.5:53" },
+  { label: "腾讯 UDP", id: "dnspod_udp", url: "udp://119.29.29.29:53" },
+];
+
+const OVERSEAS_UPSTREAM_TEMPLATES: { label: string; id: string; url: string }[] = [
+  { label: "Cloudflare DoH", id: "cf_doh", url: "https://1.1.1.1/dns-query" },
+  { label: "Cloudflare DoT", id: "cf_dot", url: "tls://1.1.1.1:853" },
+  { label: "Google DoH", id: "google_doh", url: "https://dns.google/dns-query" },
+  { label: "Google DoT", id: "google_dot", url: "tls://8.8.8.8:853" },
+  { label: "Quad9 DoH", id: "quad9_doh", url: "https://dns.quad9.net/dns-query" },
+  { label: "AdGuard DoQ", id: "adguard_doq", url: "quic://dns.adguard-dns.com:853" },
+];
+
+function nextUniqueEndpointId(existing: UpstreamEndpointConfig[], base: string): string {
+  const taken = new Set(existing.map((e) => e.id));
+  if (!taken.has(base)) return base;
+  let idx = 2;
+  while (taken.has(`${base}_${idx}`)) idx += 1;
+  return `${base}_${idx}`;
+}
+
+function isGroupReferencedByPipelines(cfg: HarukaConfig, groupId: string): boolean {
+  for (const graph of Object.values(cfg.pipelines)) {
+    for (const node of graph.nodes) {
+      if (node.type === "upstream_pool" && node.group_id === groupId) return true;
+      if (node.type === "response_modifier" && node.prefer_ipv4_probe_group_id === groupId) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
   const navigate = useNavigate();
   const [config, setConfig] = useState<HarukaConfig | null>(null);
@@ -103,6 +146,20 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
 
+  const [addingGroup, setAddingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [expandedProxyAuth, setExpandedProxyAuth] = useState<Record<string, boolean>>({});
+  const [bootstrapDrafts, setBootstrapDrafts] = useState<Record<string, string>>({});
+  const [customTplScope, setCustomTplScope] = useState<Record<string, "cn" | "overseas">>({});
+
+  const syncBootstrapDrafts = (cfg: HarukaConfig) => {
+    const drafts: Record<string, string> = {};
+    for (const [gid, g] of Object.entries(cfg.upstream_groups)) {
+      drafts[gid] = (g.bootstrap ?? []).join(", ");
+    }
+    setBootstrapDrafts(drafts);
+  };
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -110,6 +167,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
         const cfg = await api.getConfig();
         if (!active) return;
         setConfig(cfg);
+        syncBootstrapDrafts(cfg);
         onConfigSynced(cfg);
       } catch (err) {
         if (!active) return;
@@ -172,6 +230,19 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
   };
 
   const handleApply = async (targetMode?: "preset" | "custom") => {
+    for (const [gid, grp] of Object.entries(config.upstream_groups)) {
+      if (grp.upstreams.length === 0) {
+        setToast({ kind: "err", text: `上游分组 ${gid} 至少需要保留 1 条 DNS 服务器` });
+        return;
+      }
+      for (const ep of grp.upstreams) {
+        if (!ep.id.trim() || !ep.url.trim()) {
+          setToast({ kind: "err", text: `上游分组 ${gid} 存在未填写 ID 或 URL 的端点` });
+          return;
+        }
+      }
+    }
+
     setSaving(true);
     setToast(null);
     setValidationErrors([]);
@@ -187,6 +258,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
       };
       const res = await api.applyConfig(candidate);
       setConfig(res.config);
+      syncBootstrapDrafts(res.config);
       onConfigSynced(res.config);
       if (nextMode === "custom") {
         navigate("/studio");
@@ -208,8 +280,12 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
   };
 
   const addProxy = () => {
-    const idx = Object.keys(proxies).length + 1;
-    const key = `proxy_${idx}`;
+    let idx = Object.keys(proxies).length + 1;
+    let key = `proxy_${idx}`;
+    while (proxies[key]) {
+      idx += 1;
+      key = `proxy_${idx}`;
+    }
     setConfig((prev) =>
       prev
         ? {
@@ -223,7 +299,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
     );
   };
 
-  const updateProxy = (name: string, patch: { kind?: ProxyKind; addr?: string }) => {
+  const updateProxy = (name: string, patch: Partial<ProxyConfig>) => {
     setConfig((prev) => {
       if (!prev) return prev;
       const cur = prev.proxies?.[name] ?? { kind: "socks5" as ProxyKind, addr: "127.0.0.1:7890" };
@@ -249,6 +325,112 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
         }
       }
       return { ...prev, proxies: nextProxies, upstream_groups: nextGroups };
+    });
+  };
+
+  const updateGroup = (gid: string, updater: (cur: UpstreamGroupConfig) => UpstreamGroupConfig) => {
+    setConfig((prev) => {
+      if (!prev || !prev.upstream_groups[gid]) return prev;
+      return {
+        ...prev,
+        upstream_groups: {
+          ...prev.upstream_groups,
+          [gid]: updater(prev.upstream_groups[gid]),
+        },
+      };
+    });
+  };
+
+  const handleCreateGroup = () => {
+    const clean = newGroupName.trim();
+    if (!clean) {
+      setToast({ kind: "err", text: "请输入新上游分组名称（如 stream_media / domestic_bak）" });
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(clean)) {
+      setToast({ kind: "err", text: "分组名称仅支持字母、数字、下划线或连字符" });
+      return;
+    }
+    if (config.upstream_groups[clean]) {
+      setToast({ kind: "err", text: `上游分组 '${clean}' 已存在` });
+      return;
+    }
+    setConfig((prev) =>
+      prev
+        ? {
+            ...prev,
+            upstream_groups: {
+              ...prev.upstream_groups,
+              [clean]: {
+                upstreams: [{ id: "dns_1", url: "https://1.1.1.1/dns-query" }],
+                bootstrap: [],
+                strategy: "concurrent",
+                timeout_ms: 2500,
+              },
+            },
+          }
+        : prev
+    );
+    setBootstrapDrafts((prev) => ({ ...prev, [clean]: "" }));
+    setNewGroupName("");
+    setAddingGroup(false);
+    setToast(null);
+  };
+
+  const handleDeleteGroup = (gid: string) => {
+    setConfig((prev) => {
+      if (!prev) return prev;
+      const nextGroups = { ...prev.upstream_groups };
+      delete nextGroups[gid];
+      return { ...prev, upstream_groups: nextGroups };
+    });
+    setBootstrapDrafts((prev) => {
+      const next = { ...prev };
+      delete next[gid];
+      return next;
+    });
+  };
+
+  const addBlankEndpoint = (gid: string) => {
+    updateGroup(gid, (group) => ({
+      ...group,
+      upstreams: [
+        ...group.upstreams,
+        { id: nextUniqueEndpointId(group.upstreams, "dns"), url: "" },
+      ],
+    }));
+  };
+
+  const addTemplateEndpoint = (gid: string, tpl: { id: string; url: string }) => {
+    updateGroup(gid, (group) => {
+      if (group.upstreams.some((u) => u.url.trim().toLowerCase() === tpl.url.toLowerCase())) {
+        return group;
+      }
+      return {
+        ...group,
+        upstreams: [
+          ...group.upstreams,
+          { id: nextUniqueEndpointId(group.upstreams, tpl.id), url: tpl.url },
+        ],
+      };
+    });
+  };
+
+  const updateEndpoint = (gid: string, epIdx: number, patch: Partial<UpstreamEndpointConfig>) => {
+    updateGroup(gid, (group) => {
+      const nextUps = [...group.upstreams];
+      nextUps[epIdx] = { ...nextUps[epIdx], ...patch };
+      return { ...group, upstreams: nextUps };
+    });
+  };
+
+  const removeEndpoint = (gid: string, epIdx: number) => {
+    updateGroup(gid, (group) => {
+      if (group.upstreams.length <= 1) return group;
+      return {
+        ...group,
+        upstreams: group.upstreams.filter((_, idx) => idx !== epIdx),
+      };
     });
   };
 
@@ -367,147 +549,472 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Globe className="h-4 w-4 text-sky-500" />
-              <h2 className="text-[15px] font-semibold">上游分组与出站代理配置</h2>
+              <div>
+                <h2 className="text-[15px] font-semibold">上游分组与出站代理配置</h2>
+                <p className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                  支持任意增删 DNS 服务器（UDP / TCP / DoT / DoH / DoH3 / DoQ）、Bootstrap 与代理账密
+                </p>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={addProxy}
-              className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium"
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAddingGroup((v) => !v)}
+                className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--color-accent)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>新增上游分组</span>
+              </button>
+              <button
+                type="button"
+                onClick={addProxy}
+                className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>新增代理</span>
+              </button>
+            </div>
+          </div>
+
+          {addingGroup && (
+            <div
+              className="mt-3 flex flex-col gap-2 rounded-2xl border p-3 sm:flex-row sm:items-center"
+              style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>新增代理</span>
-            </button>
+              <input
+                type="text"
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleCreateGroup();
+                  }
+                }}
+                placeholder="输入新分组名称，例如 stream_media 或 domestic_bak"
+                className="min-w-0 flex-1 rounded-xl border px-3 py-1.5 font-mono text-[12px] outline-none"
+                style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCreateGroup}
+                  className="cursor-pointer rounded-xl bg-[var(--color-accent)] px-3 py-1.5 text-[12px] font-medium text-white"
+                >
+                  创建分组
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingGroup(false);
+                    setNewGroupName("");
+                  }}
+                  className="glass-pill cursor-pointer rounded-xl px-3 py-1.5 text-[12px]"
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Preset Group Bindings */}
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <label
+              className="flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-[12px]"
+              style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
+            >
+              <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">
+                国内分流绑定
+              </span>
+              <select
+                value={profile.cn_upstream_group}
+                onChange={(e) => updateProfile({ cn_upstream_group: e.target.value })}
+                className="min-w-0 max-w-[180px] rounded-lg border px-2 py-1 font-mono text-[11px]"
+                style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+              >
+                {!config.upstream_groups[profile.cn_upstream_group] && (
+                  <option value={profile.cn_upstream_group}>{profile.cn_upstream_group}</option>
+                )}
+                {Object.keys(config.upstream_groups).map((gid) => (
+                  <option key={gid} value={gid}>
+                    {gid}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label
+              className="flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-[12px]"
+              style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
+            >
+              <span className="shrink-0 font-medium text-indigo-600 dark:text-indigo-400">
+                海外分流绑定
+              </span>
+              <select
+                value={profile.overseas_upstream_group}
+                onChange={(e) => updateProfile({ overseas_upstream_group: e.target.value })}
+                className="min-w-0 max-w-[180px] rounded-lg border px-2 py-1 font-mono text-[11px]"
+                style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+              >
+                {!config.upstream_groups[profile.overseas_upstream_group] && (
+                  <option value={profile.overseas_upstream_group}>
+                    {profile.overseas_upstream_group}
+                  </option>
+                )}
+                {Object.keys(config.upstream_groups).map((gid) => (
+                  <option key={gid} value={gid}>
+                    {gid}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           {Object.keys(proxies).length > 0 && (
             <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {Object.entries(proxies).map(([name, px]) => (
-                <div
-                  key={name}
-                  className="flex items-center gap-2 rounded-2xl border p-2.5"
-                  style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
-                >
-                  <span className="font-mono text-[11px] font-semibold">{name}</span>
-                  <select
-                    value={px.kind}
-                    onChange={(e) => updateProxy(name, { kind: e.target.value as ProxyKind })}
-                    className="rounded-lg border px-2 py-1 font-mono text-[11px]"
-                    style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+              {Object.entries(proxies).map(([name, px]) => {
+                const authOpen =
+                  expandedProxyAuth[name] || Boolean(px.username) || Boolean(px.password);
+                return (
+                  <div
+                    key={name}
+                    className="flex flex-col gap-2 rounded-2xl border p-2.5"
+                    style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
                   >
-                    <option value="socks5">socks5</option>
-                    <option value="http">http</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={px.addr}
-                    onChange={(e) => updateProxy(name, { addr: e.target.value })}
-                    className="min-w-0 flex-1 rounded-lg border px-2 py-1 font-mono text-[11px]"
-                    style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeProxy(name)}
-                    className="cursor-pointer rounded-lg p-1 text-rose-500 hover:bg-rose-500/15"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[11px] font-semibold">{name}</span>
+                      <select
+                        value={px.kind}
+                        onChange={(e) => updateProxy(name, { kind: e.target.value as ProxyKind })}
+                        className="rounded-lg border px-2 py-1 font-mono text-[11px]"
+                        style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                      >
+                        <option value="socks5">socks5</option>
+                        <option value="http">http</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={px.addr}
+                        onChange={(e) => updateProxy(name, { addr: e.target.value })}
+                        placeholder="127.0.0.1:7890"
+                        className="min-w-[110px] flex-1 rounded-lg border px-2 py-1 font-mono text-[11px] outline-none"
+                        style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedProxyAuth((prev) => ({ ...prev, [name]: !authOpen }))
+                        }
+                        title="展开/折叠可选用户名与密码"
+                        className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg border px-2 py-1 text-[10px] font-medium"
+                        style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                      >
+                        <KeyRound className="h-3 w-3" />
+                        <span>账密</span>
+                        {authOpen ? (
+                          <ChevronUp className="h-3 w-3" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeProxy(name)}
+                        title="删除代理"
+                        className="cursor-pointer rounded-lg p-1 text-rose-500 hover:bg-rose-500/15"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {authOpen && (
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          value={px.username ?? ""}
+                          onChange={(e) =>
+                            updateProxy(name, { username: e.target.value || undefined })
+                          }
+                          placeholder="可选用户名"
+                          autoComplete="off"
+                          className="min-w-0 rounded-lg border px-2 py-1 font-mono text-[11px] outline-none"
+                          style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                        />
+                        <input
+                          type="password"
+                          value={px.password ?? ""}
+                          onChange={(e) =>
+                            updateProxy(name, { password: e.target.value || undefined })
+                          }
+                          placeholder="可选密码"
+                          autoComplete="new-password"
+                          className="min-w-0 rounded-lg border px-2 py-1 font-mono text-[11px] outline-none"
+                          style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 
-          <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-2">
-            {Object.entries(config.upstream_groups).map(([gid, group]) => (
-              <div
-                key={gid}
-                className="flex flex-col gap-2.5 rounded-2xl border p-3.5"
-                style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[13px] font-semibold">{gid}</span>
-                  <div className="flex items-center gap-1.5">
-                    <select
-                      value={group.strategy}
-                      onChange={(e) => {
-                        const strategy = e.target.value as UpstreamStrategy;
-                        setConfig((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                upstream_groups: {
-                                  ...prev.upstream_groups,
-                                  [gid]: { ...group, strategy },
-                                },
-                              }
-                            : prev
+          <div className="mt-3.5 grid grid-cols-1 gap-3">
+            {Object.entries(config.upstream_groups).map(([gid, group]) => {
+              const isCnPrimary = gid === profile.cn_upstream_group;
+              const isOverseasPrimary = gid === profile.overseas_upstream_group;
+              const referenced =
+                isCnPrimary || isOverseasPrimary || isGroupReferencedByPipelines(config, gid);
+              const tplScope = isCnPrimary
+                ? "cn"
+                : isOverseasPrimary
+                ? "overseas"
+                : customTplScope[gid] ?? "overseas";
+              const templates =
+                tplScope === "cn" ? CN_UPSTREAM_TEMPLATES : OVERSEAS_UPSTREAM_TEMPLATES;
+
+              return (
+                <div
+                  key={gid}
+                  className="flex flex-col gap-3 rounded-2xl border p-3.5"
+                  style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
+                >
+                  {/* Group Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[13px] font-semibold">{gid}</span>
+                      {isCnPrimary && (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                          国内主用
+                        </span>
+                      )}
+                      {isOverseasPrimary && (
+                        <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-400">
+                          海外主用
+                        </span>
+                      )}
+                      {!isCnPrimary && !isOverseasPrimary && (
+                        <span
+                          className="rounded-full bg-slate-500/15 px-2 py-0.5 text-[10px] font-medium"
+                          style={{ color: "var(--ink-secondary)" }}
+                        >
+                          自定义分组
+                        </span>
+                      )}
+                      <span className="font-mono text-[10px]" style={{ color: "var(--ink-muted)" }}>
+                        {group.upstreams.length} 个端点
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={group.strategy}
+                        onChange={(e) =>
+                          updateGroup(gid, (cur) => ({
+                            ...cur,
+                            strategy: e.target.value as UpstreamStrategy,
+                          }))
+                        }
+                        className="rounded-lg border px-2 py-1 text-[11px]"
+                        style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                      >
+                        <option value="concurrent">concurrent</option>
+                        <option value="fastest">fastest</option>
+                        <option value="sequential">sequential</option>
+                      </select>
+                      <select
+                        value={group.proxy_ref ?? ""}
+                        onChange={(e) =>
+                          updateGroup(gid, (cur) => ({
+                            ...cur,
+                            proxy_ref: e.target.value || undefined,
+                          }))
+                        }
+                        className="rounded-lg border px-2 py-1 text-[11px]"
+                        style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                      >
+                        <option value="">直连</option>
+                        {Object.keys(proxies).map((pk) => (
+                          <option key={pk} value={pk}>
+                            代理: {pk}
+                          </option>
+                        ))}
+                      </select>
+                      {!referenced && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGroup(gid)}
+                          title="删除未被引用的自定义分组"
+                          className="cursor-pointer rounded-lg p-1 text-rose-500 transition hover:bg-rose-500/15"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Endpoints List */}
+                  <div className="flex flex-col gap-2">
+                    {group.upstreams.map((ep, epIdx) => {
+                      const canDelete = group.upstreams.length > 1;
+                      return (
+                        <div
+                          key={`${gid}-${epIdx}`}
+                          className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={ep.id}
+                            onChange={(e) => updateEndpoint(gid, epIdx, { id: e.target.value })}
+                            placeholder="标识 id"
+                            aria-label="上游标识"
+                            className="w-full rounded-xl border px-2.5 py-1.5 font-mono text-[11px] outline-none sm:w-32 sm:shrink-0"
+                            style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                          />
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={ep.url}
+                              onChange={(e) => updateEndpoint(gid, epIdx, { url: e.target.value })}
+                              placeholder="udp:// | tcp:// | tcp+pipeline:// | tls:// | https:// | h3:// | quic:// | doq://"
+                              aria-label="上游 URL"
+                              className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 font-mono text-[11px] outline-none"
+                              style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                            />
+                            <button
+                              type="button"
+                              disabled={!canDelete}
+                              onClick={() => removeEndpoint(gid, epIdx)}
+                              title={canDelete ? "删除此上游 DNS" : "每个分组至少保留 1 条上游 DNS"}
+                              className="shrink-0 cursor-pointer rounded-lg p-1.5 text-rose-500 transition hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-35"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick Add + Templates */}
+                  <div className="flex flex-col gap-2 border-t pt-2.5" style={{ borderColor: "var(--glass-border-subtle)" }}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => addBlankEndpoint(gid)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--color-accent)]/12 px-2.5 py-1 text-[11px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent)]/20"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>+ 添加上游 DNS</span>
+                      </button>
+
+                      {!isCnPrimary && !isOverseasPrimary && (
+                        <div className="inline-flex rounded-full border p-0.5 text-[10px]" style={{ borderColor: "var(--glass-border-subtle)" }}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCustomTplScope((prev) => ({ ...prev, [gid]: "cn" }))
+                            }
+                            className={[
+                              "cursor-pointer rounded-full px-2 py-0.5",
+                              tplScope === "cn" ? "bg-[var(--color-accent)] text-white" : "",
+                            ].join(" ")}
+                          >
+                            国内模板
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCustomTplScope((prev) => ({ ...prev, [gid]: "overseas" }))
+                            }
+                            className={[
+                              "cursor-pointer rounded-full px-2 py-0.5",
+                              tplScope === "overseas" ? "bg-[var(--color-accent)] text-white" : "",
+                            ].join(" ")}
+                          >
+                            海外模板
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-medium" style={{ color: "var(--ink-muted)" }}>
+                        常用模板一键添加：
+                      </span>
+                      {templates.map((tpl) => {
+                        const exists = group.upstreams.some(
+                          (u) => u.url.trim().toLowerCase() === tpl.url.toLowerCase()
                         );
-                      }}
-                      className="rounded-lg border px-2 py-1 text-[11px]"
-                      style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
-                    >
-                      <option value="concurrent">concurrent</option>
-                      <option value="fastest">fastest</option>
-                      <option value="sequential">sequential</option>
-                    </select>
-                    <select
-                      value={group.proxy_ref ?? ""}
-                      onChange={(e) => {
-                        const proxy_ref = e.target.value || undefined;
-                        setConfig((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                upstream_groups: {
-                                  ...prev.upstream_groups,
-                                  [gid]: { ...group, proxy_ref },
-                                },
-                              }
-                            : prev
+                        return (
+                          <button
+                            key={tpl.url}
+                            type="button"
+                            disabled={exists}
+                            onClick={() => addTemplateEndpoint(gid, tpl)}
+                            title={exists ? `已包含 ${tpl.url}` : `添加 ${tpl.url}`}
+                            className={[
+                              "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition",
+                              exists
+                                ? "cursor-default border-emerald-500/30 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                                : "cursor-pointer hover:bg-white/50 dark:hover:bg-white/10",
+                            ].join(" ")}
+                            style={
+                              exists
+                                ? undefined
+                                : { borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }
+                            }
+                          >
+                            {exists ? <Check className="h-2.5 w-2.5" /> : <Plus className="h-2.5 w-2.5" />}
+                            <span>{tpl.label}</span>
+                          </button>
                         );
-                      }}
-                      className="rounded-lg border px-2 py-1 text-[11px]"
-                      style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
-                    >
-                      <option value="">直连</option>
-                      {Object.keys(proxies).map((pk) => (
-                        <option key={pk} value={pk}>
-                          代理: {pk}
-                        </option>
-                      ))}
-                    </select>
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Bootstrap DNS & Timeout */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <label className="flex flex-col gap-1 text-[11px] sm:col-span-2">
+                      <span style={{ color: "var(--ink-muted)" }}>Bootstrap DNS（逗号分隔 IP:Port）</span>
+                      <input
+                        type="text"
+                        value={bootstrapDrafts[gid] ?? (group.bootstrap ?? []).join(", ")}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setBootstrapDrafts((prev) => ({ ...prev, [gid]: raw }));
+                          const parsed = raw
+                            .split(",")
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          updateGroup(gid, (cur) => ({ ...cur, bootstrap: parsed }));
+                        }}
+                        placeholder="如 223.5.5.5:53, 119.29.29.29:53"
+                        className="min-w-0 rounded-xl border px-2.5 py-1 font-mono text-[11px] outline-none"
+                        style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px]">
+                      <span style={{ color: "var(--ink-muted)" }}>超时 timeout_ms</span>
+                      <input
+                        type="number"
+                        min={100}
+                        max={30000}
+                        value={group.timeout_ms}
+                        onChange={(e) =>
+                          updateGroup(gid, (cur) => ({
+                            ...cur,
+                            timeout_ms: Math.max(100, Number(e.target.value) || 2500),
+                          }))
+                        }
+                        className="min-w-0 rounded-xl border px-2.5 py-1 font-mono text-[11px] outline-none"
+                        style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
+                      />
+                    </label>
                   </div>
                 </div>
-
-                {group.upstreams.map((ep, epIdx) => (
-                  <div key={`${gid}-${epIdx}`} className="flex items-center gap-2">
-                    <span className="w-24 truncate font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                      {ep.id}
-                    </span>
-                    <input
-                      type="text"
-                      value={ep.url}
-                      onChange={(e) => {
-                        const url = e.target.value;
-                        setConfig((prev) => {
-                          if (!prev) return prev;
-                          const nextUps = [...group.upstreams];
-                          nextUps[epIdx] = { ...nextUps[epIdx], url };
-                          return {
-                            ...prev,
-                            upstream_groups: {
-                              ...prev.upstream_groups,
-                              [gid]: { ...group, upstreams: nextUps },
-                            },
-                          };
-                        });
-                      }}
-                      className="min-w-0 flex-1 rounded-xl border px-2.5 py-1 font-mono text-[11px] outline-none"
-                      style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
-                    />
-                  </div>
-                ))}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
