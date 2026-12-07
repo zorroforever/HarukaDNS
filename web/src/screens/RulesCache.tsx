@@ -13,6 +13,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { api, ApiClientError } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import type {
   CacheInspectEntry,
   CacheStats,
@@ -25,6 +26,7 @@ interface RulesCacheScreenProps {
 }
 
 export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<"cache" | "rules">("cache");
 
   // Cache state
@@ -77,12 +79,12 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "加载缓存列表失败",
+        text: err instanceof ApiClientError ? err.message : t("rc.errLoadCache"),
       });
     } finally {
       setLoadingCache(false);
     }
-  }, [cacheId, query, qtypeFilter, statusFilter, page]);
+  }, [cacheId, query, qtypeFilter, statusFilter, page, t]);
 
   const loadRules = useCallback(async () => {
     try {
@@ -95,10 +97,10 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "加载规则集列表失败",
+        text: err instanceof ApiClientError ? err.message : t("rc.errLoadRules"),
       });
     }
-  }, [selectedRuleId]);
+  }, [selectedRuleId, t]);
 
   useEffect(() => {
     if (tab === "cache") {
@@ -134,7 +136,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
         setRuleContent("");
         setFeedback({
           kind: "err",
-          text: err instanceof ApiClientError ? err.message : "读取规则内容失败",
+          text: err instanceof ApiClientError ? err.message : t("rc.errLoadRuleContent"),
         });
       })
       .finally(() => {
@@ -143,7 +145,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
     return () => {
       cancelled = true;
     };
-  }, [activeRule?.id, activeRule?.editable, activeRule?.source?.type]);
+  }, [activeRule?.id, activeRule?.editable, activeRule?.source?.type, t]);
 
   // Sync WS task.progress updates & poll if still active
   useEffect(() => {
@@ -177,12 +179,12 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
     setFeedback(null);
     try {
       await api.refreshCacheEntry({ cache_id: cacheId || undefined, display_key: displayKey });
-      setFeedback({ kind: "ok", text: `已刷新缓存条目 ${displayKey}` });
+      setFeedback({ kind: "ok", text: t("rc.okRefresh", { key: displayKey }) });
       await loadCache();
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "刷新缓存失败",
+        text: err instanceof ApiClientError ? err.message : t("rc.errRefresh"),
       });
     }
   };
@@ -191,12 +193,12 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
     setFeedback(null);
     try {
       await api.deleteCacheEntry({ cache_id: cacheId || undefined, display_key: displayKey });
-      setFeedback({ kind: "ok", text: `已驱逐缓存条目 ${displayKey}` });
+      setFeedback({ kind: "ok", text: t("rc.okEvict", { key: displayKey }) });
       await loadCache();
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "驱逐缓存失败",
+        text: err instanceof ApiClientError ? err.message : t("rc.errEvict"),
       });
     }
   };
@@ -205,12 +207,12 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
     setFeedback(null);
     try {
       await api.flushCache(cacheId || undefined);
-      setFeedback({ kind: "ok", text: "已清空目标缓存" });
+      setFeedback({ kind: "ok", text: t("rc.okFlush") });
       await loadCache();
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "清空缓存失败",
+        text: err instanceof ApiClientError ? err.message : t("rc.errFlush"),
       });
     }
   };
@@ -223,13 +225,13 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
       const res = await api.putRuleContent(activeRule.id, ruleContent);
       setFeedback({
         kind: "ok",
-        text: `规则集 ${res.id} 已保存并热重载${res.version != null ? ` (v${res.version})` : ""}`,
+        text: `${t("rc.okSaveRule", { id: res.id })}${res.version != null ? ` (v${res.version})` : ""}`,
       });
       await loadRules();
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "保存规则集失败",
+        text: err instanceof ApiClientError ? err.message : t("rc.errSaveRule"),
       });
     } finally {
       setSavingRule(false);
@@ -247,11 +249,11 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
         github_proxy: geoProxy.trim() || undefined,
       });
       setGeoTask(task);
-      setFeedback({ kind: "ok", text: `已提交 GeoData 更新任务 ${task.task_id}` });
+      setFeedback({ kind: "ok", text: t("rc.okGeoTask", { id: task.task_id }) });
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "触发 GeoData 更新失败",
+        text: err instanceof ApiClientError ? err.message : t("rc.errGeoTask"),
       });
     }
   };
@@ -272,7 +274,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
             style={tab === "cache" ? undefined : { color: "var(--ink-secondary)" }}
           >
             <Database className="h-3.5 w-3.5" />
-            <span>缓存检视器 ({cacheStats?.entry_count ?? totalEntries})</span>
+            <span>{t("rc.tabCache", { count: cacheStats?.entry_count ?? totalEntries })}</span>
           </button>
           <button
             type="button"
@@ -284,7 +286,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
             style={tab === "rules" ? undefined : { color: "var(--ink-secondary)" }}
           >
             <FileCode2 className="h-3.5 w-3.5" />
-            <span>规则与 GeoData 中心 ({rules.length})</span>
+            <span>{t("rc.tabRules", { count: rules.length })}</span>
           </button>
         </div>
 
@@ -314,7 +316,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
               style={{ color: "var(--ink-primary)" }}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingCache ? "animate-spin" : ""}`} />
-              <span>刷新</span>
+              <span>{t("common.refresh")}</span>
             </button>
             <button
               type="button"
@@ -322,7 +324,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
               className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-rose-600 transition hover:bg-rose-500/15 dark:text-rose-400"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>清空全部缓存</span>
+              <span>{t("rc.flushAllBtn")}</span>
             </button>
           </div>
         )}
@@ -346,9 +348,9 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
         <section className="glass-dense rounded-[24px] p-5">
           {cacheStats && (
             <div className="mb-4 flex flex-wrap items-center gap-4 rounded-2xl border px-4 py-2.5 font-mono text-[11px]" style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}>
-              <span>实例：{cacheStats.cache_id}</span>
-              <span>条目：{cacheStats.entry_count} / {cacheStats.max_capacity}</span>
-              <span>命中率：{(cacheStats.hit_rate * 100).toFixed(1)}%</span>
+              <span>{t("rc.statInstance", { id: cacheStats.cache_id })}</span>
+              <span>{t("rc.statEntries", { count: cacheStats.entry_count, cap: cacheStats.max_capacity })}</span>
+              <span>{t("rc.statHitRate", { rate: (cacheStats.hit_rate * 100).toFixed(1) })}</span>
               <span>Fresh：{cacheStats.fresh_hits}</span>
               <span>Lazy：{cacheStats.lazy_hits}</span>
               <span>Prefetch：{cacheStats.prefetch_triggers}</span>
@@ -369,7 +371,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                   setQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder="按域名检索缓存..."
+                placeholder={t("rc.searchPlaceholder")}
                 className="w-full bg-transparent text-[13px] outline-none"
               />
             </div>
@@ -382,7 +384,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
               }}
               className="glass-pill rounded-full px-3 py-1.5 font-mono text-[12px]"
             >
-              <option value="">全部 QType</option>
+              <option value="">{t("rc.allQtypes")}</option>
               {["A", "AAAA", "CNAME", "HTTPS", "TXT", "MX", "PTR"].map((qt) => (
                 <option key={qt} value={qt}>
                   {qt}
@@ -393,7 +395,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: "all", label: "全部" },
+                  { id: "all", label: t("rc.filterAll") },
                   { id: "fresh", label: "Fresh" },
                   { id: "lazy", label: "Lazy" },
                   { id: "prefetch", label: "Prefetch" },
@@ -427,24 +429,24 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
           <div className="mt-4 overflow-x-auto">
             {loadingCache && entries.length === 0 ? (
               <div className="py-12 text-center text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                正在检索内存缓存...
+                {t("rc.loadingCache")}
               </div>
             ) : entries.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-center" style={{ color: "var(--ink-muted)" }}>
                 <Database className="h-8 w-8 opacity-40" />
-                <p className="mt-2 text-[13px]">当前筛选条件下无缓存条目</p>
+                <p className="mt-2 text-[13px]">{t("rc.emptyCache")}</p>
               </div>
             ) : (
               <table className="w-full min-w-[720px] border-collapse text-left text-[13px]">
                 <thead>
                   <tr className="border-b text-[11px] font-medium" style={{ borderColor: "var(--glass-border-subtle)", color: "var(--ink-muted)" }}>
-                    <th className="pb-2.5">域名 / 作用域 Key</th>
-                    <th className="pb-2.5">类型 / RCode</th>
-                    <th className="pb-2.5">状态</th>
-                    <th className="pb-2.5">剩余 TTL</th>
-                    <th className="pb-2.5">上游</th>
-                    <th className="pb-2.5 text-right">命中</th>
-                    <th className="pb-2.5 text-right">操作</th>
+                    <th className="pb-2.5">{t("rc.colKey")}</th>
+                    <th className="pb-2.5">{t("rc.colTypeRcode")}</th>
+                    <th className="pb-2.5">{t("rc.colStatus")}</th>
+                    <th className="pb-2.5">{t("rc.colRemainingTtl")}</th>
+                    <th className="pb-2.5">{t("rc.colUpstream")}</th>
+                    <th className="pb-2.5 text-right">{t("rc.colHits")}</th>
+                    <th className="pb-2.5 text-right">{t("rc.colActions")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: "var(--glass-border-subtle)" }}>
@@ -502,7 +504,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                             <button
                               type="button"
                               onClick={() => void handleRefreshEntry(item.display_key)}
-                              title="立即向上游刷新此缓存"
+                              title={t("rc.refreshTitle")}
                               className="cursor-pointer rounded-lg p-1.5 text-sky-600 transition hover:bg-sky-500/15 dark:text-sky-400"
                             >
                               <RefreshCw className="h-3.5 w-3.5" />
@@ -510,7 +512,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                             <button
                               type="button"
                               onClick={() => void handleEvictEntry(item.display_key)}
-                              title="驱逐此缓存条目"
+                              title={t("rc.evictTitle")}
                               className="cursor-pointer rounded-lg p-1.5 text-rose-500 transition hover:bg-rose-500/15"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -528,7 +530,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
           {totalEntries > pageSize && (
             <div className="mt-4 flex items-center justify-between text-[12px]" style={{ color: "var(--ink-muted)" }}>
               <span>
-                共 {totalEntries} 条 · 第 {page} / {totalPages} 页
+                {t("rc.pagination", { total: totalEntries, page, pages: totalPages })}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -538,7 +540,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                   className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 disabled:opacity-40"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
-                  上一页
+                  {t("rc.prevPage")}
                 </button>
                 <button
                   type="button"
@@ -546,7 +548,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                   className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 disabled:opacity-40"
                 >
-                  下一页
+                  {t("rc.nextPage")}
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -559,9 +561,9 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
           <form onSubmit={handleGeoUpdate} className="glass-dense rounded-[24px] p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-[15px] font-semibold">GeoData 规则包下载与校验</h2>
+                <h2 className="text-[15px] font-semibold">{t("rc.geoTitle")}</h2>
                 <p className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                  支持可选 GitHub 代理前缀与 SHA-256 校验，通过 WebSocket 实时汇报进度
+                  {t("rc.geoSubtitle")}
                 </p>
               </div>
               {geoTask && (
@@ -577,7 +579,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                 type="url"
                 value={geoUrl}
                 onChange={(e) => setGeoUrl(e.target.value)}
-                placeholder="GeoSite / GeoIP 下载 URL"
+                placeholder={t("rc.geoUrlPlaceholder")}
                 className="rounded-xl border px-3 py-2 font-mono text-[12px] md:col-span-5"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               />
@@ -585,7 +587,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                 type="text"
                 value={geoTargetPath}
                 onChange={(e) => setGeoTargetPath(e.target.value)}
-                placeholder="目标文件名 (如 geosite.dat)"
+                placeholder={t("rc.geoPathPlaceholder")}
                 className="rounded-xl border px-3 py-2 font-mono text-[12px] md:col-span-2"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               />
@@ -593,7 +595,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                 type="text"
                 value={geoSha256}
                 onChange={(e) => setGeoSha256(e.target.value)}
-                placeholder="可选 SHA-256 (64位Hex)"
+                placeholder={t("rc.geoShaPlaceholder")}
                 className="rounded-xl border px-3 py-2 font-mono text-[12px] md:col-span-2"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               />
@@ -601,7 +603,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                 type="text"
                 value={geoProxy}
                 onChange={(e) => setGeoProxy(e.target.value)}
-                placeholder="可选 github_proxy"
+                placeholder={t("rc.geoProxyPlaceholder")}
                 className="rounded-xl border px-3 py-2 font-mono text-[12px] md:col-span-2"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               />
@@ -610,7 +612,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                 className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[var(--color-accent)] px-3 py-2 text-[12px] font-medium text-white md:col-span-1"
               >
                 <DownloadCloud className="h-3.5 w-3.5" />
-                <span>更新</span>
+                <span>{t("rc.geoUpdateBtn")}</span>
               </button>
             </div>
           </form>
@@ -633,14 +635,14 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-[13px] font-semibold">{rule.id}</span>
                       <span className="font-mono text-[11px] tabular-nums" style={{ color: "var(--ink-muted)" }}>
-                        {rule.entry_count.toLocaleString()} 条
+                        {t("rc.ruleEntries", { count: rule.entry_count.toLocaleString() })}
                       </span>
                     </div>
                     <div className="mt-1 flex items-center gap-2 text-[11px]" style={{ color: "var(--ink-muted)" }}>
                       <span className="rounded bg-sky-500/12 px-1.5 py-0.5 font-mono text-sky-600 dark:text-sky-400">
                         {rule.kind}
                       </span>
-                      <span>{rule.editable ? "可文本编辑" : "只读二进制"}</span>
+                      <span>{rule.editable ? t("rc.ruleEditable") : t("rc.ruleReadonly")}</span>
                     </div>
                     <div className="mt-1.5 truncate font-mono text-[10px]" style={{ color: "var(--ink-secondary)" }}>
                       {rule.source_desc}
@@ -660,7 +662,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                     <div>
                       <h2 className="font-mono text-[15px] font-semibold">{activeRule.id}</h2>
                       <p className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                        {activeRule.source_desc} · {activeRule.entry_count} 条规则
+                        {activeRule.source_desc} · {t("rc.ruleCountFull", { count: activeRule.entry_count })}
                       </p>
                     </div>
                     {ruleEditable && (
@@ -671,7 +673,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                         className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--color-accent)] px-4 py-1.5 text-[12px] font-medium text-white shadow-sm disabled:opacity-50"
                       >
                         {savingRule ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
-                        <span>{savingRule ? "保存中..." : "保存并热重载"}</span>
+                        <span>{savingRule ? t("common.saving") : t("rc.saveReloadRule")}</span>
                       </button>
                     )}
                   </div>
@@ -683,12 +685,12 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                     >
                       <FileCode2 className="h-8 w-8 opacity-40" />
                       <p className="mt-2 text-[13px]">
-                        当前规则集为二进制 GeoData 或未缓存外部订阅，不支持直接文本编辑；可通过上方 GeoData 更新器刷新。
+                        {t("rc.ruleReadonlyNotice")}
                       </p>
                     </div>
                   ) : (
                     <textarea
-                      value={loadingRuleContent ? "正在读取规则文件..." : ruleContent}
+                      value={loadingRuleContent ? t("rc.loadingRuleContent") : ruleContent}
                       onChange={(e) => setRuleContent(e.target.value)}
                       disabled={loadingRuleContent}
                       rows={13}
@@ -700,7 +702,7 @@ export function RulesCacheScreen({ liveTaskProgress }: RulesCacheScreenProps) {
                 </>
               ) : (
                 <div className="py-12 text-center text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                  请选择左侧规则集
+                  {t("rc.selectRulePrompt")}
                 </div>
               )}
             </section>

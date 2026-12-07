@@ -12,6 +12,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api, ApiClientError } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import type {
   QueryLogRecord,
   QueryLogSummary,
@@ -121,6 +122,7 @@ function SpanRow({
 }
 
 export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
+  const { t } = useI18n();
   const [logs, setLogs] = useState<QueryLogSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedTrace, setSelectedTrace] = useState<QueryLogRecord | null>(null);
@@ -158,10 +160,10 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
     } catch (err) {
       setToast({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "加载查询日志失败",
+        text: err instanceof ApiClientError ? err.message : t("trace.errLoadLogs"),
       });
     }
-  }, [filterText, protocolFilter, statusFilter, selectedId]);
+  }, [filterText, protocolFilter, statusFilter, selectedId, t]);
 
   useEffect(() => {
     void fetchLogs();
@@ -238,12 +240,16 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
       setLogs((prev) => [synthetic, ...prev.filter((x) => x.trace_id !== synthetic.trace_id)].slice(0, 150));
       setToast({
         kind: "ok",
-        text: `${dryRun ? "Dry-Run 模拟" : "链路拨测"}完成：${res.qname} (${res.rcode ?? "OK"})`,
+        text: t("trace.probeDone", {
+          kind: dryRun ? t("trace.probeDryRunLabel") : t("trace.probeLiveLabel"),
+          qname: res.qname,
+          rcode: res.rcode ?? "OK",
+        }),
       });
     } catch (err) {
       setToast({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "链路拨测失败",
+        text: err instanceof ApiClientError ? err.message : t("trace.errProbe"),
       });
     } finally {
       setProbing(false);
@@ -277,12 +283,17 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
       });
       setToast({
         kind: "ok",
-        text: `${label}：${res.domain} → ${res.rule_set_id}${res.changed ? "（已热重载）" : "（规则已存在）"}`,
+        text: t("trace.quickResult", {
+          label,
+          domain: res.domain,
+          ruleSet: res.rule_set_id,
+          suffix: res.changed ? t("trace.quickDoneChanged") : t("trace.quickDoneUnchanged"),
+        }),
       });
     } catch (err) {
       setToast({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : `${label}操作失败`,
+        text: err instanceof ApiClientError ? err.message : t("trace.quickFailed", { label }),
       });
     }
   };
@@ -303,7 +314,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
             type="text"
             value={probeDomain}
             onChange={(e) => setProbeDomain(e.target.value)}
-            placeholder="输入域名执行链路拨测..."
+            placeholder={t("trace.probeInputPlaceholder")}
             className="w-full bg-transparent font-mono text-[13px] outline-none"
           />
         </div>
@@ -324,7 +335,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
           type="text"
           value={probeEcs}
           onChange={(e) => setProbeEcs(e.target.value)}
-          placeholder="可选 ECS (如 1.2.4.0/24)"
+          placeholder={t("trace.ecsPlaceholder")}
           className="w-40 rounded-xl border px-3 py-2 font-mono text-[12px] outline-none"
           style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
         />
@@ -340,7 +351,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
 
         <label
           className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-[12px]"
-          title="仅模拟执行流水线并生成轨迹，不改变正式统计"
+          title={t("trace.dryRunTitle")}
         >
           <input
             type="checkbox"
@@ -356,7 +367,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--color-accent)] px-4 py-2 text-[13px] font-medium text-white shadow-sm transition hover:brightness-110 disabled:opacity-50"
         >
           <Play className="h-3.5 w-3.5 fill-current" />
-          <span>{probing ? "拨测中..." : "执行拨测"}</span>
+          <span>{probing ? t("trace.probing") : t("trace.probeSubmit")}</span>
         </button>
       </form>
 
@@ -378,7 +389,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
         <section className="glass-dense rounded-[24px] p-4 xl:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
             <div className="flex items-center gap-2">
-              <h2 className="text-[14px] font-semibold">实时查询流</h2>
+              <h2 className="text-[14px] font-semibold">{t("trace.streamTitle")}</h2>
               <button
                 type="button"
                 onClick={() => setLiveStream((v) => !v)}
@@ -389,7 +400,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                     : "bg-slate-400/20 text-slate-500",
                 ].join(" ")}
               >
-                {liveStream ? "WS LIVE" : "已暂停"}
+                {liveStream ? t("trace.streamLive") : t("trace.streamPaused")}
               </button>
             </div>
 
@@ -403,7 +414,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                   type="text"
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
-                  placeholder="域名或客户端 IP"
+                  placeholder={t("trace.filterPlaceholder")}
                   className="w-28 bg-transparent text-[12px] outline-none"
                 />
               </div>
@@ -412,7 +423,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                 onChange={(e) => setProtocolFilter(e.target.value)}
                 className="glass-pill rounded-full px-2.5 py-1 text-[11px]"
               >
-                <option value="">全协议</option>
+                <option value="">{t("trace.allProtocols")}</option>
                 {["udp", "tcp", "dot", "doh", "doq"].map((p) => (
                   <option key={p} value={p}>
                     {p.toUpperCase()}
@@ -424,10 +435,10 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="glass-pill rounded-full px-2.5 py-1 text-[11px]"
               >
-                <option value="">全部状态</option>
-                <option value="ok">正常</option>
-                <option value="cached">缓存命中</option>
-                <option value="blocked">已拦截</option>
+                <option value="">{t("trace.allStatus")}</option>
+                <option value="ok">{t("trace.statusOk")}</option>
+                <option value="cached">{t("trace.statusCached")}</option>
+                <option value="blocked">{t("trace.statusBlocked")}</option>
               </select>
             </div>
           </div>
@@ -435,7 +446,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
           <div className="flex max-h-[540px] flex-col gap-1.5 overflow-y-auto pr-0.5">
             {logs.length === 0 ? (
               <div className="py-12 text-center text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                暂无查询日志，可通过上方执行链路拨测或向监听端口发送 DNS 请求
+                {t("trace.emptyLogs")}
               </div>
             ) : (
               logs.map((item) => {
@@ -504,7 +515,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
             <div className="flex flex-1 flex-col items-center justify-center py-16 text-center" style={{ color: "var(--ink-muted)" }}>
               <Clock className="h-8 w-8 opacity-40" />
               <p className="mt-2 text-[13px]">
-                {loadingTrace ? "正在加载嵌套 Query Trace..." : "选择左侧日志条目或执行上方拨测以查看瀑布流轨迹"}
+                {loadingTrace ? t("trace.loadingTrace") : t("trace.selectTracePrompt")}
               </p>
             </div>
           ) : (
@@ -523,8 +534,9 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                     )}
                   </div>
                   <p className="mt-1 font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                    {selectedTrace.client_ip} · {selectedTrace.protocol} · 响应：
-                    {(selectedTrace.answers ?? []).join(", ") || (selectedTrace.dropped ? "静默丢弃" : "空应答")}
+                    {selectedTrace.client_ip} · {selectedTrace.protocol} · {t("trace.responsePrefix")}
+                    {(selectedTrace.answers ?? []).join(", ") ||
+                      (selectedTrace.dropped ? t("trace.silentDrop") : t("trace.emptyAnswer"))}
                   </p>
                 </div>
 
@@ -532,29 +544,29 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => void runQuickAction("加白", "allow", activeDomain)}
+                      onClick={() => void runQuickAction(t("trace.actionAllow"), "allow", activeDomain)}
                       className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
                     >
                       <ShieldCheck className="h-3.5 w-3.5" />
-                      加白
+                      {t("trace.actionAllow")}
                     </button>
                     <button
                       type="button"
-                      onClick={() => void runQuickAction("拉黑", "block", activeDomain)}
+                      onClick={() => void runQuickAction(t("trace.actionBlock"), "block", activeDomain)}
                       className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-rose-600 dark:text-rose-400"
                     >
                       <ShieldBan className="h-3.5 w-3.5" />
-                      拉黑
+                      {t("trace.actionBlock")}
                     </button>
                     <button
                       type="button"
                       onClick={() =>
-                        void runQuickAction("代理", "gray", activeDomain, ["gfw", "proxy", "overseas"])
+                        void runQuickAction(t("trace.actionProxy"), "gray", activeDomain, ["gfw", "proxy", "overseas"])
                       }
                       className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400"
                     >
                       <Globe className="h-3.5 w-3.5" />
-                      代理
+                      {t("trace.actionProxy")}
                     </button>
                     <button
                       type="button"
@@ -563,7 +575,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                           (r) => r.editable && (r.id.includes("cn") || r.id.includes("direct"))
                         );
                         void runQuickAction(
-                          "直连",
+                          t("trace.actionDirect"),
                           hasDirectDomainSet ? "gray" : "remove",
                           activeDomain,
                           ["cn", "direct"]
@@ -572,7 +584,7 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                       className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-sky-600 dark:text-sky-400"
                     >
                       <Zap className="h-3.5 w-3.5" />
-                      直连
+                      {t("trace.actionDirect")}
                     </button>
                   </div>
                 )}
@@ -582,10 +594,10 @@ export function TraceLogScreen({ liveLogEntry }: TraceLogScreenProps) {
                 <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--ink-muted)" }}>
                   <span className="inline-flex items-center gap-1 font-medium">
                     <Clock className="h-3.5 w-3.5" />
-                    节点级嵌套 Waterfall 瀑布流
+                    {t("trace.waterfallTitle")}
                   </span>
                   <span className="font-mono tabular-nums">
-                    总耗时 {(selectedTrace.total_duration_us / 1000).toFixed(2)} ms
+                    {t("trace.totalDuration", { ms: (selectedTrace.total_duration_us / 1000).toFixed(2) })}
                   </span>
                 </div>
 

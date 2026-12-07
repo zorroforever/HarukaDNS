@@ -1,10 +1,14 @@
 import type { NodeConfig, PipelineNode } from "../types/api";
+import type { MessageKey } from "../locales/zh";
 
 export type NodeTypeName = NodeConfig["type"];
+
+export type TranslateFn = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
 export interface NodeTypeMeta {
   type: NodeTypeName;
   title: string;
+  titleKey: MessageKey;
   badge: string;
   accent: string;
   handles: string[];
@@ -15,6 +19,7 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   entry: {
     type: "entry",
     title: "全协议入站",
+    titleKey: "dag.type.entry",
     badge: "Entry",
     accent: "#0ea5e9",
     handles: ["next"],
@@ -23,6 +28,7 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   hosts: {
     type: "hosts",
     title: "静态 Hosts",
+    titleKey: "dag.type.hosts",
     badge: "Hosts",
     accent: "#14b8a6",
     handles: ["hit", "miss"],
@@ -31,6 +37,7 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   redirect: {
     type: "redirect",
     title: "域名重定向",
+    titleKey: "dag.type.redirect",
     badge: "Redirect",
     accent: "#06b6d4",
     handles: ["rewritten", "miss"],
@@ -39,6 +46,7 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   cache: {
     type: "cache",
     title: "策略隔离缓存",
+    titleKey: "dag.type.cache",
     badge: "Cache",
     accent: "#10b981",
     handles: ["hit", "miss"],
@@ -47,6 +55,7 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   rule_router: {
     type: "rule_router",
     title: "规则分流路由",
+    titleKey: "dag.type.rule_router",
     badge: "Router",
     accent: "#6366f1",
     handles: ["match", "miss"],
@@ -55,6 +64,7 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   reject: {
     type: "reject",
     title: "拦截 / 丢弃",
+    titleKey: "dag.type.reject",
     badge: "Reject",
     accent: "#ef4444",
     handles: ["done"],
@@ -63,6 +73,7 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   upstream_pool: {
     type: "upstream_pool",
     title: "上游解析池",
+    titleKey: "dag.type.upstream_pool",
     badge: "Upstream",
     accent: "#0071e3",
     handles: ["ok", "invalid_resp", "error"],
@@ -71,6 +82,7 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   fallback_race: {
     type: "fallback_race",
     title: "多级 Fallback 竞速",
+    titleKey: "dag.type.fallback_race",
     badge: "Race",
     accent: "#f59e0b",
     handles: ["primary", "secondary", "done"],
@@ -79,6 +91,7 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   response_modifier: {
     type: "response_modifier",
     title: "响应改写 / CF优选",
+    titleKey: "dag.type.response_modifier",
     badge: "Modify",
     accent: "#8b5cf6",
     handles: ["next"],
@@ -87,12 +100,18 @@ export const NODE_TYPE_META: Record<NodeTypeName, NodeTypeMeta> = {
   accept: {
     type: "accept",
     title: "出站响应",
+    titleKey: "dag.type.accept",
     badge: "Accept",
     accent: "#10b981",
     handles: [],
     hasInput: true,
   },
 };
+
+export function getNodeTypeTitle(type: NodeTypeName, t?: TranslateFn): string {
+  const meta = NODE_TYPE_META[type];
+  return t ? t(meta.titleKey) : meta.title;
+}
 
 export const ALL_NODE_TYPES: NodeTypeName[] = [
   "entry",
@@ -139,16 +158,16 @@ export function createDefaultNodeConfig(type: NodeTypeName): NodeConfig {
   }
 }
 
-export function summarizeNodeConfig(node: PipelineNode): string {
+export function summarizeNodeConfig(node: PipelineNode, t?: TranslateFn): string {
   switch (node.type) {
     case "entry":
-      return "Inbound Query Entry";
+      return t ? t("dag.summary.entry") : "Inbound Query Entry";
     case "hosts":
       return `${node.rule_set_id} · TTL ${node.ttl}s`;
     case "redirect":
       return `${node.rule_set_id} · CNAME ${node.cname_ttl}s`;
     case "cache":
-      return `${node.cache_id}${node.write_back ? " · write-back" : ""}`;
+      return `${node.cache_id}${node.write_back ? ` · ${t ? t("dag.summary.writeBack") : "write-back"}` : ""}`;
     case "rule_router": {
       const parts: string[] = [];
       if (node.domain_rule_sets?.length) parts.push(`domain:${node.domain_rule_sets.join(",")}`);
@@ -164,9 +183,9 @@ export function summarizeNodeConfig(node: PipelineNode): string {
     case "fallback_race":
       return `${node.threshold_ms}ms${node.always_standby ? " · standby" : ""}`;
     case "response_modifier":
-      return `${node.ipv6_policy}${node.cloudflare_opt?.enabled ? " + CF优选" : ""}`;
+      return `${node.ipv6_policy}${node.cloudflare_opt?.enabled ? ` + ${t ? t("dag.summary.cfOpt") : "CF优选"}` : ""}`;
     case "accept":
-      return "Finalize & Respond";
+      return t ? t("dag.summary.accept") : "Finalize & Respond";
   }
 }
 

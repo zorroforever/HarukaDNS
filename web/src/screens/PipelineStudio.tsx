@@ -27,10 +27,11 @@ import { api, ApiClientError } from "../lib/api";
 import {
   ALL_NODE_TYPES,
   createDefaultNodeConfig,
+  getNodeTypeTitle,
   handleColor,
-  NODE_TYPE_META,
   type NodeTypeName,
 } from "../lib/dagMeta";
+import { useI18n } from "../lib/i18n";
 import { DagNode, type HarukaFlowNode } from "../components/DagNode";
 import { NodeInspector } from "../components/NodeInspector";
 import type {
@@ -75,6 +76,7 @@ function collectTracedNodesAndEdges(spans: TraceSpan[]): {
 }
 
 function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
+  const { t } = useI18n();
   const [config, setConfig] = useState<HarukaConfig | null>(null);
   const [pipelineName, setPipelineName] = useState("main");
   const [rfNodes, setRfNodes] = useState<HarukaFlowNode[]>([]);
@@ -105,10 +107,10 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
     } catch (err) {
       setBanner({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "加载画布配置失败",
+        text: err instanceof ApiClientError ? err.message : t("studio.errLoad"),
       });
     }
-  }, [onConfigSynced]);
+  }, [onConfigSynced, t]);
 
   useEffect(() => {
     void loadConfig();
@@ -280,14 +282,13 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
       idx += 1;
       id = `${base}_${idx}`;
     }
-    const meta = NODE_TYPE_META[base];
     const ir: PipelineNode = {
       id,
       ...createDefaultNodeConfig(base),
       ui: {
         x: 160 + (idx % 4) * 60,
         y: 120 + (idx % 3) * 60,
-        label: meta.title,
+        label: getNodeTypeTitle(base, t),
       },
     };
     const newNode: HarukaFlowNode = {
@@ -332,15 +333,15 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
       if (res.valid) {
         setBanner({
           kind: "ok",
-          text: warns.length > 0 ? `校验通过（${warns.length} 条警告）` : "DAG 环路与引用校验全部通过",
+          text: warns.length > 0 ? t("studio.validateOkWarn", { count: warns.length }) : t("studio.validateOk"),
         });
       } else {
-        setBanner({ kind: "err", text: `校验未通过：发现 ${errs.length} 项错误` });
+        setBanner({ kind: "err", text: t("studio.validateErr", { count: errs.length }) });
       }
     } catch (err) {
       setBanner({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "校验请求失败",
+        text: err instanceof ApiClientError ? err.message : t("studio.errValidate"),
       });
     } finally {
       setBusy(false);
@@ -357,7 +358,7 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
       setConfig(res.config);
       onConfigSynced(res.config);
       applyValidationReport([], []);
-      setBanner({ kind: "ok", text: "自定义 DAG 已保存并原子热重载" });
+      setBanner({ kind: "ok", text: t("studio.saveOk") });
     } catch (err) {
       if (err instanceof ApiClientError) {
         setBanner({ kind: "err", text: err.message });
@@ -365,7 +366,7 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
           applyValidationReport(err.report.errors ?? [], err.report.warnings ?? []);
         }
       } else {
-        setBanner({ kind: "err", text: "保存并热重载失败" });
+        setBanner({ kind: "err", text: t("studio.errSave") });
       }
     } finally {
       setBusy(false);
@@ -383,14 +384,18 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
       setTracedNodes(nodes);
       setTracedEdgeKeys(edgeKeys);
       setTraceSummary(
-        `${res.qname} (${res.qtype}) → ${res.rcode ?? (res.dropped ? "DROP" : "OK")} · ${(
-          res.total_duration_us / 1000
-        ).toFixed(2)} ms · 经过 ${nodes.size} 个节点`
+        t("studio.traceSummary", {
+          qname: res.qname,
+          qtype: res.qtype,
+          rcode: res.rcode ?? (res.dropped ? "DROP" : "OK"),
+          ms: (res.total_duration_us / 1000).toFixed(2),
+          count: nodes.size,
+        })
       );
     } catch (err) {
       setBanner({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "链路拨测失败",
+        text: err instanceof ApiClientError ? err.message : t("studio.errTrace"),
       });
     } finally {
       setBusy(false);
@@ -422,9 +427,9 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
               onChange={(e) => setNewNodeType(e.target.value as NodeTypeName)}
               className="glass-pill rounded-full px-3 py-1.5 text-[12px]"
             >
-              {ALL_NODE_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {NODE_TYPE_META[t].title} ({t})
+              {ALL_NODE_TYPES.map((nodeType) => (
+                <option key={nodeType} value={nodeType}>
+                  {getNodeTypeTitle(nodeType, t)} ({nodeType})
                 </option>
               ))}
             </select>
@@ -434,7 +439,7 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
               className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-medium text-[var(--color-accent)]"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>新增节点</span>
+              <span>{t("studio.addNode")}</span>
             </button>
           </div>
 
@@ -448,7 +453,7 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
               className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-medium text-rose-500"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>删除选中连线</span>
+              <span>{t("studio.deleteEdge")}</span>
             </button>
           )}
         </div>
@@ -463,7 +468,7 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
               type="text"
               value={probeDomain}
               onChange={(e) => setProbeDomain(e.target.value)}
-              placeholder="拨测域名..."
+              placeholder={t("studio.probePlaceholder")}
               className="w-36 bg-transparent font-mono text-[12px] outline-none"
             />
             <button
@@ -473,7 +478,7 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
               className="cursor-pointer rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
             >
               <Play className="mr-1 inline h-3 w-3" />
-              拨测高亮
+              {t("studio.probeHighlight")}
             </button>
           </div>
 
@@ -484,7 +489,7 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
             className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
           >
             <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
-            <span>校验画布</span>
+            <span>{t("studio.validateBtn")}</span>
           </button>
 
           <button
@@ -494,7 +499,7 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--color-accent)] px-4 py-1.5 text-[12px] font-semibold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" />
-            <span>保存并热重载</span>
+            <span>{t("studio.saveReloadBtn")}</span>
           </button>
         </div>
       </div>
@@ -515,12 +520,14 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
 
       {issues.length > 0 && (
         <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[12px] text-rose-600 dark:text-rose-400">
-          <div className="font-semibold">校验详情：</div>
+          <div className="font-semibold">{t("studio.issuesTitle")}</div>
           <ul className="mt-1 list-disc pl-5">
             {issues.map((iss, i) => (
               <li key={i}>
                 <span className="font-mono">[{iss.code}]</span> {iss.message}
-                {iss.cycle_nodes?.length ? ` (成环节点: ${iss.cycle_nodes.join(" → ")})` : ""}
+                {iss.cycle_nodes?.length
+                  ? t("studio.cycleNodes", { nodes: iss.cycle_nodes.join(" → ") })
+                  : ""}
               </li>
             ))}
           </ul>
@@ -559,10 +566,10 @@ function StudioInner({ pulseStats, onConfigSynced }: PipelineStudioProps) {
             style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
           >
             <span className="truncate font-medium">
-              {traceSummary ?? "支持拖拽节点同步 ui.x/ui.y、连线/删边、实时查看 WS 脉冲计数"}
+              {traceSummary ?? t("studio.footerDefault")}
             </span>
             <span className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
-              {rfNodes.length} 节点 · {rfEdges.length} 连线
+              {t("studio.footerStats", { nodes: rfNodes.length, edges: rfEdges.length })}
             </span>
           </div>
         </div>

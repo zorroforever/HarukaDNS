@@ -11,6 +11,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { api, ApiClientError } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import type { ApiTokenView } from "../types/api";
 
 interface SecurityModalProps {
@@ -21,12 +22,13 @@ interface SecurityModalProps {
 }
 
 const ALL_SCOPES = [
-  { id: "read", label: "read（只读查询与遥测）" },
-  { id: "write", label: "write（配置热重载与规则修改）" },
-  { id: "cache", label: "cache（缓存检视与刷新驱逐）" },
+  { id: "read", labelKey: "security.scopeRead" as const },
+  { id: "write", labelKey: "security.scopeWrite" as const },
+  { id: "cache", labelKey: "security.scopeCache" as const },
 ];
 
 export function SecurityModal({ open, username, onClose, onLoggedOut }: SecurityModalProps) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<"tokens" | "password">("tokens");
   const [tokens, setTokens] = useState<ApiTokenView[]>([]);
   const [loadingTokens, setLoadingTokens] = useState(false);
@@ -53,7 +55,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "加载 API Token 列表失败",
+        text: err instanceof ApiClientError ? err.message : t("security.errLoadTokens"),
       });
     } finally {
       setLoadingTokens(false);
@@ -79,11 +81,11 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
     e.preventDefault();
     setFeedback(null);
     if (!tokenName.trim()) {
-      setFeedback({ kind: "err", text: "请填写 Token 名称" });
+      setFeedback({ kind: "err", text: t("security.errEmptyTokenName") });
       return;
     }
     if (scopes.length === 0) {
-      setFeedback({ kind: "err", text: "至少勾选一个权限作用域" });
+      setFeedback({ kind: "err", text: t("security.errEmptyScope") });
       return;
     }
 
@@ -97,11 +99,11 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
       setCopied(false);
       setTokenName("");
       await refreshTokens();
-      setFeedback({ kind: "ok", text: "API Token 已签发，明文仅本次展示，请立即复制保存" });
+      setFeedback({ kind: "ok", text: t("security.okTokenCreated") });
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "签发 Token 失败",
+        text: err instanceof ApiClientError ? err.message : t("security.errCreateToken"),
       });
     } finally {
       setBusy(false);
@@ -112,16 +114,16 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
     setFeedback(null);
     try {
       await api.deleteToken(id);
-      setTokens((prev) => prev.filter((t) => t.id !== id));
+      setTokens((prev) => prev.filter((tok) => tok.id !== id));
       if (createdTokenId === id) {
         setCreatedPlaintext(null);
         setCreatedTokenId(null);
       }
-      setFeedback({ kind: "ok", text: `已吊销 Token ${id}` });
+      setFeedback({ kind: "ok", text: t("security.okTokenRevoked", { id }) });
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "吊销 Token 失败",
+        text: err instanceof ApiClientError ? err.message : t("security.errRevokeToken"),
       });
     }
   };
@@ -130,11 +132,11 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
     e.preventDefault();
     setFeedback(null);
     if (!oldPassword || !newPassword) {
-      setFeedback({ kind: "err", text: "请填写原密码与新密码" });
+      setFeedback({ kind: "err", text: t("security.errEmptyPasswords") });
       return;
     }
     if (newPassword !== confirmNewPassword) {
-      setFeedback({ kind: "err", text: "两次输入的新密码不一致" });
+      setFeedback({ kind: "err", text: t("security.errPasswordMismatch") });
       return;
     }
 
@@ -149,7 +151,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "修改密码失败",
+        text: err instanceof ApiClientError ? err.message : t("security.errPasswordChange"),
       });
     } finally {
       setBusy(false);
@@ -163,7 +165,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      setFeedback({ kind: "err", text: "浏览器剪贴板受限，请手动选中文本复制" });
+      setFeedback({ kind: "err", text: t("security.errCopyClipboard") });
     }
   };
 
@@ -172,7 +174,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="账户安全与 API Token 管理"
+      aria-label={t("security.dialogAria")}
     >
       <div className="glass-dense flex max-h-[90vh] w-full max-w-[600px] flex-col overflow-hidden rounded-[26px]">
         <div
@@ -180,15 +182,16 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
           style={{ borderColor: "var(--glass-border-subtle)" }}
         >
           <div>
-            <h2 className="text-[16px] font-semibold">账户安全与令牌管理</h2>
+            <h2 className="text-[16px] font-semibold">{t("security.title")}</h2>
             <p className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-              当前管理员：<span className="font-mono font-medium">{username}</span>
+              {t("security.currentAdmin")}
+              <span className="font-mono font-medium">{username}</span>
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭弹窗"
+            aria-label={t("security.closeAria")}
             className="glass-pill inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full"
           >
             <X className="h-4 w-4" />
@@ -209,7 +212,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
             style={tab === "tokens" ? undefined : { color: "var(--ink-secondary)" }}
           >
             <KeyRound className="h-3.5 w-3.5" />
-            <span>API Tokens ({tokens.length})</span>
+            <span>{t("security.tabTokens", { count: tokens.length })}</span>
           </button>
           <button
             type="button"
@@ -224,7 +227,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
             style={tab === "password" ? undefined : { color: "var(--ink-secondary)" }}
           >
             <Shield className="h-3.5 w-3.5" />
-            <span>修改密码</span>
+            <span>{t("security.tabPassword")}</span>
           </button>
         </div>
 
@@ -249,7 +252,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                 <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[12px] font-semibold text-emerald-700 dark:text-emerald-300">
-                      一次性明文 Token（关闭后不可再查看）
+                      {t("security.plaintextTitle")}
                     </span>
                     <button
                       type="button"
@@ -257,7 +260,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                       className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white"
                     >
                       {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                      <span>{copied ? "已复制" : "复制"}</span>
+                      <span>{copied ? t("security.copied") : t("security.copy")}</span>
                     </button>
                   </div>
                   <code className="mt-2 block break-all rounded-xl bg-black/10 p-2 font-mono text-[11px] select-all dark:bg-black/30">
@@ -271,13 +274,13 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                 className="rounded-2xl border p-3.5"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               >
-                <div className="text-[13px] font-semibold">签发新 API Token</div>
+                <div className="text-[13px] font-semibold">{t("security.createTitle")}</div>
                 <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <input
                     type="text"
                     value={tokenName}
                     onChange={(e) => setTokenName(e.target.value)}
-                    placeholder="名称（如 prometheus / ci）"
+                    placeholder={t("security.tokenNamePlaceholder")}
                     className="rounded-xl border px-3 py-2 text-[12px] outline-none sm:col-span-2"
                     style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
                   />
@@ -287,10 +290,10 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                     className="rounded-xl border px-3 py-2 text-[12px] outline-none"
                     style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
                   >
-                    <option value="7">有效期 7 天</option>
-                    <option value="30">有效期 30 天</option>
-                    <option value="90">有效期 90 天</option>
-                    <option value="0">永不过期</option>
+                    <option value="7">{t("security.ttl7d")}</option>
+                    <option value="30">{t("security.ttl30d")}</option>
+                    <option value="90">{t("security.ttl90d")}</option>
+                    <option value="0">{t("security.ttlForever")}</option>
                   </select>
                 </div>
 
@@ -314,7 +317,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                             : { borderColor: "var(--glass-border-subtle)", color: "var(--ink-secondary)" }
                         }
                       >
-                        {sc.label}
+                        {t(sc.labelKey)}
                       </button>
                     );
                   })}
@@ -326,35 +329,35 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                   className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--color-accent)] px-3.5 py-1.5 text-[12px] font-medium text-white"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>生成 hk_live_ Token</span>
+                  <span>{t("security.generateToken")}</span>
                 </button>
               </form>
 
               <div className="flex flex-col gap-2">
                 {loadingTokens ? (
                   <div className="py-4 text-center text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                    正在读取令牌列表...
+                    {t("security.loadingTokens")}
                   </div>
                 ) : tokens.length === 0 ? (
                   <div className="py-4 text-center text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                    暂无静态 API Token
+                    {t("security.emptyTokens")}
                   </div>
                 ) : (
-                  tokens.map((t) => (
+                  tokens.map((tok) => (
                     <div
-                      key={t.id}
+                      key={tok.id}
                       className="flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5"
                       style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="truncate text-[13px] font-medium">{t.name}</span>
+                          <span className="truncate text-[13px] font-medium">{tok.name}</span>
                           <span className="font-mono text-[10px]" style={{ color: "var(--ink-muted)" }}>
-                            {t.id}
+                            {tok.id}
                           </span>
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {t.scopes.map((s) => (
+                          {tok.scopes.map((s) => (
                             <span
                               key={s}
                               className="rounded-md bg-sky-500/12 px-1.5 py-0.5 font-mono text-[10px] text-sky-600 dark:text-sky-400"
@@ -362,17 +365,19 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                               {s}
                             </span>
                           ))}
-                          {t.expires_at_unix && (
+                          {tok.expires_at_unix && (
                             <span className="font-mono text-[10px]" style={{ color: "var(--ink-muted)" }}>
-                              过期: {new Date(t.expires_at_unix * 1000).toLocaleDateString()}
+                              {t("security.expiresAt", {
+                                date: new Date(tok.expires_at_unix * 1000).toLocaleDateString(),
+                              })}
                             </span>
                           )}
                         </div>
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleRevoke(t.id)}
-                        title="吊销 Token"
+                        onClick={() => handleRevoke(tok.id)}
+                        title={t("security.revokeAria")}
                         className="cursor-pointer rounded-xl p-2 text-rose-500 transition hover:bg-rose-500/15"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -385,13 +390,13 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
           ) : (
             <form onSubmit={handlePasswordChange} className="flex flex-col gap-3">
               <p className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                修改密码后会轮换 JWT 密钥，所有已有会话将被立即失效并需重新登录。
+                {t("security.passwordTip")}
               </p>
               <input
                 type="password"
                 value={oldPassword}
                 onChange={(e) => setOldPassword(e.target.value)}
-                placeholder="当前管理员密码"
+                placeholder={t("security.oldPasswordPlaceholder")}
                 autoComplete="current-password"
                 className="rounded-xl border px-3.5 py-2 text-[13px] outline-none"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
@@ -400,7 +405,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                 type="password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="新密码"
+                placeholder={t("security.newPasswordPlaceholder")}
                 autoComplete="new-password"
                 className="rounded-xl border px-3.5 py-2 text-[13px] outline-none"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
@@ -409,7 +414,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                 type="password"
                 value={confirmNewPassword}
                 onChange={(e) => setConfirmNewPassword(e.target.value)}
-                placeholder="确认新密码"
+                placeholder={t("security.confirmNewPasswordPlaceholder")}
                 autoComplete="new-password"
                 className="rounded-xl border px-3.5 py-2 text-[13px] outline-none"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
@@ -420,7 +425,7 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
                 className="mt-1 inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] px-4 py-2 text-[13px] font-semibold text-white"
               >
                 <Shield className="h-4 w-4" />
-                <span>{busy ? "正在提交..." : "轮换密码并重新登录"}</span>
+                <span>{busy ? t("security.submitting") : t("security.rotatePassword")}</span>
               </button>
             </form>
           )}
@@ -440,14 +445,14 @@ export function SecurityModal({ open, username, onClose, onLoggedOut }: Security
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium text-rose-600 transition hover:bg-rose-500/12 dark:text-rose-400"
           >
             <LogOut className="h-3.5 w-3.5" />
-            <span>退出登录</span>
+            <span>{t("security.logout")}</span>
           </button>
           <button
             type="button"
             onClick={onClose}
             className="glass-pill cursor-pointer rounded-full px-4 py-1.5 text-[12px] font-medium"
           >
-            完成
+            {t("common.done")}
           </button>
         </div>
       </div>

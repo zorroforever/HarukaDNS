@@ -15,6 +15,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { api, ApiClientError } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import type {
   MetricsOverview,
   StatsOverviewResponse,
@@ -31,6 +32,7 @@ function formatHourLabel(hourUnixMs: number): string {
 }
 
 export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
+  const { t } = useI18n();
   const [stats, setStats] = useState<StatsOverviewResponse | null>(null);
   const [endpoints, setEndpoints] = useState<UpstreamHealthSnapshot[]>([]);
   const [probingKey, setProbingKey] = useState<string | null>(null);
@@ -44,11 +46,11 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
       setEndpoints(up.endpoints);
       setError(null);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "加载运行态势失败");
+      setError(err instanceof ApiClientError ? err.message : t("overview.errLoad"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadAll();
@@ -74,7 +76,7 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
       );
       setError(null);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "上游拨测失败");
+      setError(err instanceof ApiClientError ? err.message : t("overview.errProbe"));
     } finally {
       setProbingKey(null);
     }
@@ -139,7 +141,7 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
         <div className="glass-panel rounded-[22px] p-4">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium" style={{ color: "var(--ink-muted)" }}>
-              实时吞吐 QPS (5s)
+              {t("overview.kpiQps")}
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400">
               <Activity className="h-4 w-4" />
@@ -152,18 +154,17 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
             <span className="text-[12px] font-medium text-emerald-600 dark:text-emerald-400">req/s</span>
           </div>
           <p className="mt-1.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            累计解析{" "}
-            <span className="font-mono font-medium tabular-nums" style={{ color: "var(--ink-primary)" }}>
-              {totalQueries.toLocaleString()}
-            </span>{" "}
-            次 · 运行 {current?.uptime_secs ?? 0}s
+            {t("overview.kpiQpsSub", {
+              total: totalQueries.toLocaleString(),
+              uptime: current?.uptime_secs ?? 0,
+            })}
           </p>
         </div>
 
         <div className="glass-panel rounded-[22px] p-4">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium" style={{ color: "var(--ink-muted)" }}>
-              多级缓存命中率
+              {t("overview.kpiCache")}
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
               <Zap className="h-4 w-4" />
@@ -183,14 +184,18 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
             <div className="bg-sky-500" style={{ width: `${prefetchShare}%` }} title={`Prefetch ${prefetchTriggers}`} />
           </div>
           <p className="mt-1.5 text-[11px]" style={{ color: "var(--ink-muted)" }}>
-            Fresh {freshShare.toFixed(1)}% · Lazy {lazyShare.toFixed(1)}% · Prefetch {prefetchTriggers} 次
+            {t("overview.kpiCacheSub", {
+              fresh: freshShare.toFixed(1),
+              lazy: lazyShare.toFixed(1),
+              prefetch: prefetchTriggers,
+            })}
           </p>
         </div>
 
         <div className="glass-panel rounded-[22px] p-4">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium" style={{ color: "var(--ink-muted)" }}>
-              平均解析耗时
+              {t("overview.kpiLatency")}
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
               <Timer className="h-4 w-4" />
@@ -203,17 +208,19 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
             <span className="text-[12px]" style={{ color: "var(--ink-muted)" }}>ms</span>
           </div>
           <p className="mt-1.5 truncate text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            协议分布：
-            {Object.entries(current?.protocols ?? {})
-              .map(([k, v]) => `${k.toUpperCase()} ${v}`)
-              .join(" · ") || "等待查询"}
+            {t("overview.kpiProtocols", {
+              detail:
+                Object.entries(current?.protocols ?? {})
+                  .map(([k, v]) => `${k.toUpperCase()} ${v}`)
+                  .join(" · ") || t("overview.waitingQueries"),
+            })}
           </p>
         </div>
 
         <div className="glass-panel rounded-[22px] p-4">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium" style={{ color: "var(--ink-muted)" }}>
-              拦截 / 丢弃统计
+              {t("overview.kpiBlocked")}
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400">
               <ShieldBan className="h-4 w-4" />
@@ -224,15 +231,17 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
               {blockedPct.toFixed(1)}%
             </span>
             <span className="font-mono text-[12px] font-medium text-rose-500 tabular-nums">
-              {blockedQueries.toLocaleString()} 次
+              {t("overview.timesUnit", { count: blockedQueries.toLocaleString() })}
             </span>
           </div>
           <p className="mt-1.5 truncate text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            响应码：
-            {Object.entries(current?.rcodes ?? {})
-              .slice(0, 3)
-              .map(([k, v]) => `${k} ${v}`)
-              .join(" · ") || "暂无记录"}
+            {t("overview.kpiRcodes", {
+              detail:
+                Object.entries(current?.rcodes ?? {})
+                  .slice(0, 3)
+                  .map(([k, v]) => `${k} ${v}`)
+                  .join(" · ") || t("overview.noRecords"),
+            })}
           </p>
         </div>
       </div>
@@ -242,23 +251,23 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
         <section className="glass-dense rounded-[24px] p-5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-[15px] font-semibold">24 小时解析与缓存命中趋势</h2>
+              <h2 className="text-[15px] font-semibold">{t("overview.chartTitle")}</h2>
               <p className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                按小时聚合真实桶数据（WebSocket 实时推送刷新）
+                {t("overview.chartSubtitle")}
               </p>
             </div>
             <div className="flex items-center gap-3 text-[11px]" style={{ color: "var(--ink-secondary)" }}>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-sky-500" />
-                总请求
+                {t("overview.legendTotal")}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                缓存命中
+                {t("overview.legendCached")}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-rose-500" />
-                拦截
+                {t("overview.legendBlocked")}
               </span>
             </div>
           </div>
@@ -266,7 +275,7 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
           <div className="mt-4 w-full overflow-hidden">
             {hourly.length === 0 ? (
               <div className="flex h-[190px] items-center justify-center text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                暂无小时聚合数据，发起 DNS 查询或执行链路拨测后将实时绘出趋势曲线
+                {t("overview.chartEmpty")}
               </div>
             ) : (
               <>
@@ -344,15 +353,15 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
         <section className="glass-dense rounded-[24px] p-5 lg:col-span-5">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-[15px] font-semibold">多级上游健康矩阵</h2>
+              <h2 className="text-[15px] font-semibold">{t("overview.upstreamTitle")}</h2>
               <p className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                点击单节点拨测可实时测量上游 RTT 与可用性
+                {t("overview.upstreamSubtitle")}
               </p>
             </div>
             <button
               type="button"
               onClick={() => void loadAll()}
-              title="刷新上游健康快照"
+              title={t("overview.refreshUpstreamsTitle")}
               className="glass-pill inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -362,7 +371,7 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
           <div className="mt-3.5 flex max-h-[250px] flex-col gap-2.5 overflow-y-auto pr-0.5">
             {endpoints.length === 0 ? (
               <div className="py-8 text-center text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                未配置上游节点
+                {t("overview.upstreamEmpty")}
               </div>
             ) : (
               endpoints.map((u) => {
@@ -392,7 +401,7 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
                         </span>
                       </div>
                       <p className="mt-0.5 truncate font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                        {u.group_id} · {u.proxy_ref ? `代理 ${u.proxy_ref}` : "直连"} · {u.url}
+                        {u.group_id} · {u.proxy_ref ? t("overview.proxyLabel", { name: u.proxy_ref }) : t("common.direct")} · {u.url}
                       </p>
                       {u.last_error && (
                         <p className="mt-0.5 truncate text-[10px] text-rose-500">{u.last_error}</p>
@@ -402,7 +411,7 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
                     <div className="flex shrink-0 items-center gap-2">
                       <div className="text-right">
                         <div className="font-mono text-[12px] font-semibold tabular-nums">
-                          {rtt != null ? `${rtt.toFixed(1)} ms` : "未测"}
+                          {rtt != null ? `${rtt.toFixed(1)} ms` : t("overview.unmeasured")}
                         </div>
                         <div className="font-mono text-[10px] tabular-nums" style={{ color: "var(--ink-muted)" }}>
                           {(u.success_rate * 100).toFixed(0)}% · {u.approx_qps.toFixed(1)} q/s
@@ -412,11 +421,11 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
                         type="button"
                         disabled={probing}
                         onClick={() => void handleProbe(u.group_id, u.endpoint_idx)}
-                        title="主动拨测此上游节点"
+                        title={t("overview.probeTitle")}
                         className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--color-accent)] transition hover:scale-[1.03] disabled:opacity-50"
                       >
                         <Radar className={["h-3 w-3", probing ? "animate-spin" : ""].join(" ")} />
-                        <span>{probing ? "拨测" : "拨测"}</span>
+                        <span>{t("overview.probeBtn")}</span>
                       </button>
                     </div>
                   </div>
@@ -431,13 +440,13 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <section className="glass-dense rounded-[24px] p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold">热门查询域名</h2>
+            <h2 className="text-[15px] font-semibold">{t("overview.topDomainsTitle")}</h2>
             <ArrowUpRight className="h-4 w-4" style={{ color: "var(--ink-muted)" }} />
           </div>
           <div className="mt-3 flex flex-col divide-y" style={{ borderColor: "var(--glass-border-subtle)" }}>
             {topDomains.length === 0 ? (
               <div className="py-6 text-center text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                暂无查询记录
+                {t("overview.topDomainsEmpty")}
               </div>
             ) : (
               topDomains.map((item) => (
@@ -461,13 +470,13 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
 
         <section className="glass-dense rounded-[24px] p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold">活跃客户端 IP</h2>
+            <h2 className="text-[15px] font-semibold">{t("overview.topClientsTitle")}</h2>
             <Cpu className="h-4 w-4" style={{ color: "var(--ink-muted)" }} />
           </div>
           <div className="mt-3.5 flex flex-col gap-3">
             {topClients.length === 0 ? (
               <div className="py-6 text-center text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                暂无客户端记录
+                {t("overview.topClientsEmpty")}
               </div>
             ) : (
               topClients.map((c) => {
@@ -499,13 +508,13 @@ export function OverviewScreen({ liveMetrics }: OverviewScreenProps) {
 
         <section className="glass-dense rounded-[24px] p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold">高频拦截域名</h2>
+            <h2 className="text-[15px] font-semibold">{t("overview.topBlockedTitle")}</h2>
             <Globe className="h-4 w-4" style={{ color: "var(--ink-muted)" }} />
           </div>
           <div className="mt-3 flex flex-col divide-y" style={{ borderColor: "var(--glass-border-subtle)" }}>
             {topBlocked.length === 0 ? (
               <div className="py-6 text-center text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                暂无拦截记录
+                {t("overview.topBlockedEmpty")}
               </div>
             ) : (
               topBlocked.map((item) => (

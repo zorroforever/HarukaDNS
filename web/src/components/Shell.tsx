@@ -15,7 +15,9 @@ import {
 } from "lucide-react";
 import type { ConfigMode } from "../types/api";
 import type { WsConnectionState } from "../lib/ws";
+import { useI18n } from "../lib/i18n";
 import { AmbientBackdrop } from "./AmbientBackdrop";
+import { LanguageSelector } from "./LanguageSelector";
 
 interface ShellProps {
   dark: boolean;
@@ -31,20 +33,20 @@ interface ShellProps {
 }
 
 const NAV_ITEMS = [
-  { to: "/", label: "态势总览", shortLabel: "总览", icon: Activity },
-  { to: "/quick", label: "快捷场景", shortLabel: "场景", icon: SlidersHorizontal },
-  { to: "/studio", label: "分流画布", shortLabel: "画布", icon: Workflow },
-  { to: "/rules-cache", label: "规则与缓存", shortLabel: "缓存", icon: Database },
-  { to: "/trace", label: "日志与追踪", shortLabel: "追踪", icon: ScrollText },
+  { to: "/", labelKey: "nav.overview" as const, shortKey: "nav.overviewShort" as const, icon: Activity },
+  { to: "/quick", labelKey: "nav.quick" as const, shortKey: "nav.quickShort" as const, icon: SlidersHorizontal },
+  { to: "/studio", labelKey: "nav.studio" as const, shortKey: "nav.studioShort" as const, icon: Workflow },
+  { to: "/rules-cache", labelKey: "nav.rulesCache" as const, shortKey: "nav.rulesCacheShort" as const, icon: Database },
+  { to: "/trace", labelKey: "nav.trace" as const, shortKey: "nav.traceShort" as const, icon: ScrollText },
 ];
 
-const PAGE_META: Record<string, { title: string; subtitle: string }> = {
-  "/": { title: "态势总览", subtitle: "Rust 单二进制全协议 DNS · 实时遥测与上游健康" },
-  "/quick": { title: "快捷场景配置", subtitle: "覆盖全量高频分流开关，实时预览并编译为标准 DAG" },
-  "/studio": { title: "多级分流画布", subtitle: "React Flow 节点编排、实时脉冲计数、成环校验与路径拨测高亮" },
-  "/rules-cache": { title: "规则中心与缓存检视", subtitle: "GeoData 异步热更新、策略隔离缓存检索与单条刷新/驱逐" },
-  "/trace": { title: "实时日志与 Query Trace", subtitle: "逐节点嵌套 Waterfall 耗时剖析、Fallback 胜负追踪与一键规则操作" },
-};
+const PAGE_META = {
+  "/": { titleKey: "page.overview.title" as const, subtitleKey: "page.overview.subtitle" as const },
+  "/quick": { titleKey: "page.quick.title" as const, subtitleKey: "page.quick.subtitle" as const },
+  "/studio": { titleKey: "page.studio.title" as const, subtitleKey: "page.studio.subtitle" as const },
+  "/rules-cache": { titleKey: "page.rulesCache.title" as const, subtitleKey: "page.rulesCache.subtitle" as const },
+  "/trace": { titleKey: "page.trace.title" as const, subtitleKey: "page.trace.subtitle" as const },
+} as const;
 
 export function Shell({
   dark,
@@ -58,17 +60,18 @@ export function Shell({
   onOpenSecurity,
   children,
 }: ShellProps) {
+  const { t } = useI18n();
   const location = useLocation();
-  const meta = PAGE_META[location.pathname] ?? PAGE_META["/"];
+  const meta = PAGE_META[location.pathname as keyof typeof PAGE_META] ?? PAGE_META["/"];
 
   const wsBadgeText =
     wsStatus === "connected"
-      ? "WS 实时同步"
+      ? t("shell.ws.connected")
       : wsStatus === "reconnecting"
-      ? "WS 重连中"
+      ? t("shell.ws.reconnecting")
       : wsStatus === "connecting"
-      ? "WS 连接中"
-      : "WS 已断开";
+      ? t("shell.ws.connecting")
+      : t("shell.ws.closed");
 
   return (
     <div className="relative min-h-screen w-full overflow-x-clip">
@@ -93,13 +96,13 @@ export function Shell({
                   </span>
                 </div>
                 <p className="truncate text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                  全协议智能分流引擎
+                  {t("shell.brandSubtitle")}
                 </p>
               </div>
             </div>
 
-            <nav className="flex flex-col gap-1.5" aria-label="主导航">
-              {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+            <nav className="flex flex-col gap-1.5" aria-label={t("nav.mainAria")}>
+              {NAV_ITEMS.map(({ to, labelKey, icon: Icon }) => (
                 <NavLink
                   key={to}
                   to={to}
@@ -115,7 +118,7 @@ export function Shell({
                   style={({ isActive }) => (isActive ? undefined : { color: "var(--ink-secondary)" })}
                 >
                   <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.9} />
-                  <span>{label}</span>
+                  <span>{t(labelKey)}</span>
                 </NavLink>
               ))}
             </nav>
@@ -125,7 +128,7 @@ export function Shell({
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-emerald-600 dark:text-emerald-400">
                 <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]" />
-                引擎运行中
+                {t("shell.engineRunning")}
               </span>
               <span
                 className={[
@@ -156,7 +159,7 @@ export function Shell({
             <div className="flex items-center justify-between pt-0.5 text-[11px]" style={{ color: "var(--ink-muted)" }}>
               <span className="inline-flex items-center gap-1">
                 <ShieldCheck className="h-3.5 w-3.5 text-sky-500" />
-                热重载就绪
+                {t("shell.hotReloadReady")}
               </span>
               <span className="font-mono">ArcSwap</span>
             </div>
@@ -169,7 +172,7 @@ export function Shell({
             <div className="min-w-0">
               <div className="flex items-center gap-2.5">
                 <h1 className="truncate text-[18px] font-semibold tracking-tight md:text-[20px]">
-                  {meta.title}
+                  {t(meta.titleKey)}
                 </h1>
                 <span
                   className={[
@@ -179,15 +182,15 @@ export function Shell({
                       : "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300",
                   ].join(" ")}
                 >
-                  {mode === "preset" ? "快捷预设编译模式" : "自定义 DAG 画布模式"}
+                  {mode === "preset" ? t("shell.modePreset") : t("shell.modeCustom")}
                 </span>
               </div>
               <p className="mt-0.5 truncate text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                {meta.subtitle}
+                {t(meta.subtitleKey)}
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={onOpenProbe}
@@ -195,13 +198,15 @@ export function Shell({
                 style={{ color: "var(--ink-primary)" }}
               >
                 <Terminal className="h-3.5 w-3.5 text-[var(--color-accent)]" />
-                <span>DNS 拨测</span>
+                <span>{t("shell.dnsProbe")}</span>
               </button>
+
+              <LanguageSelector compact />
 
               <button
                 type="button"
                 onClick={onToggleDark}
-                aria-label="切换深浅色液态玻璃主题"
+                aria-label={t("common.toggleThemeAria")}
                 className="glass-pill inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition hover:scale-[1.04] active:scale-[0.96]"
                 style={{ color: "var(--ink-primary)" }}
               >
@@ -211,7 +216,7 @@ export function Shell({
               <button
                 type="button"
                 onClick={onOpenSecurity}
-                aria-label="打开账户安全与 API Token 弹窗"
+                aria-label={t("shell.securityAria")}
                 className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium transition hover:scale-[1.02]"
                 style={{ color: "var(--ink-primary)" }}
               >
@@ -227,10 +232,10 @@ export function Shell({
 
       {/* Mobile Floating Liquid Glass Bottom Dock */}
       <nav
-        aria-label="移动导航"
+        aria-label={t("nav.mobileAria")}
         className="glass-chrome glass-refract fixed bottom-3 left-3 right-3 z-40 flex items-center justify-around rounded-full px-2 py-1.5 md:hidden"
       >
-        {NAV_ITEMS.map(({ to, shortLabel, icon: Icon }) => (
+        {NAV_ITEMS.map(({ to, shortKey, icon: Icon }) => (
           <NavLink
             key={to}
             to={to}
@@ -244,7 +249,7 @@ export function Shell({
             style={({ isActive }) => (isActive ? undefined : { color: "var(--ink-secondary)" })}
           >
             <Icon className="h-4 w-4" strokeWidth={2} />
-            <span>{shortLabel}</span>
+            <span>{t(shortKey)}</span>
           </NavLink>
         ))}
       </nav>

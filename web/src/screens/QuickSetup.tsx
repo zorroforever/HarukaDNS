@@ -18,6 +18,8 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { api, ApiClientError } from "../lib/api";
+import { useI18n } from "../lib/i18n";
+import type { MessageKey } from "../locales/zh";
 import type {
   HarukaConfig,
   Ipv6Policy,
@@ -38,16 +40,16 @@ interface QuickSetupProps {
 
 const SCENARIO_CARDS: {
   id: PresetScenario;
-  title: string;
-  desc: string;
-  badge: string;
+  titleKey: MessageKey;
+  descKey: MessageKey;
+  badgeKey: MessageKey;
   patch: Partial<PresetProfile>;
 }[] = [
   {
     id: "cn_split",
-    title: "CN / 海外智能分流",
-    desc: "GeoSite + GeoIP:CN 双向校验分流，支持 Apple 竞速与缓存隔离",
-    badge: "默认均衡",
+    titleKey: "quick.sc.cnSplit.title",
+    descKey: "quick.sc.cnSplit.desc",
+    badgeKey: "quick.sc.cnSplit.badge",
     patch: {
       scenario: "cn_split",
       dns_leak_guard: true,
@@ -58,9 +60,9 @@ const SCENARIO_CARDS: {
   },
   {
     id: "pure_ipv4_transparent",
-    title: "家庭仅 IPv4 透明分流",
-    desc: "彻底剥离 AAAA 与 Type65，适配旁挂透明代理网关",
-    badge: "推荐旁挂",
+    titleKey: "quick.sc.ipv4.title",
+    descKey: "quick.sc.ipv4.desc",
+    badgeKey: "quick.sc.ipv4.badge",
     patch: {
       scenario: "pure_ipv4_transparent",
       dns_leak_guard: false,
@@ -72,9 +74,9 @@ const SCENARIO_CARDS: {
   },
   {
     id: "anti_leak",
-    title: "防 DNS 泄漏严控",
-    desc: "未命中 CN 域名全部强制走海外加密上游，支持流媒体独立分组",
-    badge: "高隐私",
+    titleKey: "quick.sc.antiLeak.title",
+    descKey: "quick.sc.antiLeak.desc",
+    badgeKey: "quick.sc.antiLeak.badge",
     patch: {
       scenario: "anti_leak",
       dns_leak_guard: true,
@@ -85,9 +87,9 @@ const SCENARIO_CARDS: {
   },
   {
     id: "adblock_only",
-    title: "极速缓存 + 广告净化",
-    desc: "轻量化单上游组 + AdBlock 拦截 + Lazy/Prefetch 极速缓存",
-    badge: "低延迟",
+    titleKey: "quick.sc.adblock.title",
+    descKey: "quick.sc.adblock.desc",
+    badgeKey: "quick.sc.adblock.badge",
     patch: {
       scenario: "adblock_only",
       dns_leak_guard: false,
@@ -99,21 +101,21 @@ const SCENARIO_CARDS: {
   },
 ];
 
-const CN_UPSTREAM_TEMPLATES: { label: string; id: string; url: string }[] = [
-  { label: "阿里 DoH", id: "alidns_doh", url: "https://dns.alidns.com/dns-query" },
-  { label: "阿里 DoQ", id: "alidns_doq", url: "quic://dns.alidns.com:853" },
-  { label: "腾讯 DoH", id: "dnspod_doh", url: "https://doh.pub/dns-query" },
-  { label: "阿里 UDP", id: "alidns_udp", url: "udp://223.5.5.5:53" },
-  { label: "腾讯 UDP", id: "dnspod_udp", url: "udp://119.29.29.29:53" },
+const CN_UPSTREAM_TEMPLATES: { labelKey: MessageKey; id: string; url: string }[] = [
+  { labelKey: "quick.tpl.alidnsDoh", id: "alidns_doh", url: "https://dns.alidns.com/dns-query" },
+  { labelKey: "quick.tpl.alidnsDoq", id: "alidns_doq", url: "quic://dns.alidns.com:853" },
+  { labelKey: "quick.tpl.dnspodDoh", id: "dnspod_doh", url: "https://doh.pub/dns-query" },
+  { labelKey: "quick.tpl.alidnsUdp", id: "alidns_udp", url: "udp://223.5.5.5:53" },
+  { labelKey: "quick.tpl.dnspodUdp", id: "dnspod_udp", url: "udp://119.29.29.29:53" },
 ];
 
-const OVERSEAS_UPSTREAM_TEMPLATES: { label: string; id: string; url: string }[] = [
-  { label: "Cloudflare DoH", id: "cf_doh", url: "https://1.1.1.1/dns-query" },
-  { label: "Cloudflare DoT", id: "cf_dot", url: "tls://1.1.1.1:853" },
-  { label: "Google DoH", id: "google_doh", url: "https://dns.google/dns-query" },
-  { label: "Google DoT", id: "google_dot", url: "tls://8.8.8.8:853" },
-  { label: "Quad9 DoH", id: "quad9_doh", url: "https://dns.quad9.net/dns-query" },
-  { label: "AdGuard DoQ", id: "adguard_doq", url: "quic://dns.adguard-dns.com:853" },
+const OVERSEAS_UPSTREAM_TEMPLATES: { labelKey: MessageKey; id: string; url: string }[] = [
+  { labelKey: "quick.tpl.cfDoh", id: "cf_doh", url: "https://1.1.1.1/dns-query" },
+  { labelKey: "quick.tpl.cfDot", id: "cf_dot", url: "tls://1.1.1.1:853" },
+  { labelKey: "quick.tpl.googleDoh", id: "google_doh", url: "https://dns.google/dns-query" },
+  { labelKey: "quick.tpl.googleDot", id: "google_dot", url: "tls://8.8.8.8:853" },
+  { labelKey: "quick.tpl.quad9Doh", id: "quad9_doh", url: "https://dns.quad9.net/dns-query" },
+  { labelKey: "quick.tpl.adguardDoq", id: "adguard_doq", url: "quic://dns.adguard-dns.com:853" },
 ];
 
 function nextUniqueEndpointId(existing: UpstreamEndpointConfig[], base: string): string {
@@ -137,6 +139,7 @@ function isGroupReferencedByPipelines(cfg: HarukaConfig, groupId: string): boole
 }
 
 export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [config, setConfig] = useState<HarukaConfig | null>(null);
   const [previewPipeline, setPreviewPipeline] = useState<PipelineGraph | null>(null);
@@ -173,7 +176,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
         if (!active) return;
         setToast({
           kind: "err",
-          text: err instanceof ApiClientError ? err.message : "读取配置失败",
+          text: err instanceof ApiClientError ? err.message : t("quick.errLoad"),
         });
       } finally {
         if (active) setLoading(false);
@@ -182,7 +185,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
     return () => {
       active = false;
     };
-  }, [onConfigSynced]);
+  }, [onConfigSynced, t]);
 
   const runPreview = useCallback(async (profile: PresetProfile) => {
     try {
@@ -192,10 +195,10 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
     } catch (err) {
       setToast({
         kind: "err",
-        text: err instanceof ApiClientError ? err.message : "预览编译失败",
+        text: err instanceof ApiClientError ? err.message : t("quick.errPreview"),
       });
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (!config) return;
@@ -208,7 +211,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
   if (loading || !config) {
     return (
       <div className="glass-dense rounded-[24px] p-8 text-center text-[13px]" style={{ color: "var(--ink-muted)" }}>
-        正在加载实时配置与编译预览...
+        {t("quick.loading")}
       </div>
     );
   }
@@ -232,12 +235,12 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
   const handleApply = async (targetMode?: "preset" | "custom") => {
     for (const [gid, grp] of Object.entries(config.upstream_groups)) {
       if (grp.upstreams.length === 0) {
-        setToast({ kind: "err", text: `上游分组 ${gid} 至少需要保留 1 条 DNS 服务器` });
+        setToast({ kind: "err", text: t("quick.errEmptyGroupUpstreams", { gid }) });
         return;
       }
       for (const ep of grp.upstreams) {
         if (!ep.id.trim() || !ep.url.trim()) {
-          setToast({ kind: "err", text: `上游分组 ${gid} 存在未填写 ID 或 URL 的端点` });
+          setToast({ kind: "err", text: t("quick.errEmptyEndpoint", { gid }) });
           return;
         }
       }
@@ -264,7 +267,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
         navigate("/studio");
         return;
       }
-      setToast({ kind: "ok", text: "已原子热重载（ArcSwap），在线查询零中断" });
+      setToast({ kind: "ok", text: t("quick.okReloaded") });
     } catch (err) {
       if (err instanceof ApiClientError) {
         setToast({ kind: "err", text: err.message });
@@ -272,7 +275,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
           setValidationErrors(err.report.errors.map((e) => `[${e.code}] ${e.message}`));
         }
       } else {
-        setToast({ kind: "err", text: "应用配置失败" });
+        setToast({ kind: "err", text: t("quick.errApply") });
       }
     } finally {
       setSaving(false);
@@ -344,15 +347,15 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
   const handleCreateGroup = () => {
     const clean = newGroupName.trim();
     if (!clean) {
-      setToast({ kind: "err", text: "请输入新上游分组名称（如 stream_media / domestic_bak）" });
+      setToast({ kind: "err", text: t("quick.errEmptyGroupName") });
       return;
     }
     if (!/^[a-zA-Z0-9_-]+$/.test(clean)) {
-      setToast({ kind: "err", text: "分组名称仅支持字母、数字、下划线或连字符" });
+      setToast({ kind: "err", text: t("quick.errInvalidGroupName") });
       return;
     }
     if (config.upstream_groups[clean]) {
-      setToast({ kind: "err", text: `上游分组 '${clean}' 已存在` });
+      setToast({ kind: "err", text: t("quick.errDuplicateGroup", { name: clean }) });
       return;
     }
     setConfig((prev) =>
@@ -442,13 +445,13 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
         <section className="glass-dense rounded-[24px] p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-[15px] font-semibold">一键分流场景预设</h2>
+              <h2 className="text-[15px] font-semibold">{t("quick.scenarioTitle")}</h2>
               <p className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                切换预设或微调开关后，右侧实时调用后端编译器生成标准 DAG 并校验
+                {t("quick.scenarioSubtitle")}
               </p>
             </div>
             <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-              {config.mode === "preset" ? "Preset 驱动中" : "当前为自定义画布"}
+              {config.mode === "preset" ? t("quick.modePresetBadge") : t("quick.modeCustomBadge")}
             </span>
           </div>
 
@@ -473,13 +476,13 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                   }
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-semibold">{item.title}</span>
+                    <span className="text-[13px] font-semibold">{t(item.titleKey)}</span>
                     <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400">
-                      {item.badge}
+                      {t(item.badgeKey)}
                     </span>
                   </div>
                   <p className="mt-1.5 text-[12px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>
-                    {item.desc}
+                    {t(item.descKey)}
                   </p>
                 </button>
               );
@@ -491,7 +494,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
         <section className="glass-dense rounded-[24px] p-5">
           <div className="flex items-center gap-2">
             <Radio className="h-4 w-4 text-sky-500" />
-            <h2 className="text-[15px] font-semibold">全协议入站监听端口</h2>
+            <h2 className="text-[15px] font-semibold">{t("quick.listenersTitle")}</h2>
           </div>
           <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {config.listeners.map((l, idx) => (
@@ -521,7 +524,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                         : "bg-slate-400/20 text-slate-500",
                     ].join(" ")}
                   >
-                    {l.enabled ? "启用" : "停用"}
+                    {l.enabled ? t("quick.enabled") : t("quick.disabled")}
                   </button>
                 </div>
                 <input
@@ -550,9 +553,9 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
             <div className="flex items-center gap-2">
               <Globe className="h-4 w-4 text-sky-500" />
               <div>
-                <h2 className="text-[15px] font-semibold">上游分组与出站代理配置</h2>
+                <h2 className="text-[15px] font-semibold">{t("quick.upstreamsTitle")}</h2>
                 <p className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                  支持任意增删 DNS 服务器（UDP / TCP / DoT / DoH / DoH3 / DoQ）、Bootstrap 与代理账密
+                  {t("quick.upstreamsSubtitle")}
                 </p>
               </div>
             </div>
@@ -563,7 +566,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                 className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--color-accent)]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>新增上游分组</span>
+                <span>{t("quick.addGroupBtn")}</span>
               </button>
               <button
                 type="button"
@@ -571,7 +574,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                 className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>新增代理</span>
+                <span>{t("quick.addProxyBtn")}</span>
               </button>
             </div>
           </div>
@@ -591,7 +594,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                     handleCreateGroup();
                   }
                 }}
-                placeholder="输入新分组名称，例如 stream_media 或 domestic_bak"
+                placeholder={t("quick.newGroupPlaceholder")}
                 className="min-w-0 flex-1 rounded-xl border px-3 py-1.5 font-mono text-[12px] outline-none"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
               />
@@ -601,7 +604,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                   onClick={handleCreateGroup}
                   className="cursor-pointer rounded-xl bg-[var(--color-accent)] px-3 py-1.5 text-[12px] font-medium text-white"
                 >
-                  创建分组
+                  {t("quick.createGroupBtn")}
                 </button>
                 <button
                   type="button"
@@ -611,7 +614,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                   }}
                   className="glass-pill cursor-pointer rounded-xl px-3 py-1.5 text-[12px]"
                 >
-                  取消
+                  {t("common.cancel")}
                 </button>
               </div>
             </div>
@@ -624,7 +627,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
               style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
             >
               <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">
-                国内分流绑定
+                {t("quick.cnBindingLabel")}
               </span>
               <select
                 value={profile.cn_upstream_group}
@@ -648,7 +651,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
               style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
             >
               <span className="shrink-0 font-medium text-indigo-600 dark:text-indigo-400">
-                海外分流绑定
+                {t("quick.overseasBindingLabel")}
               </span>
               <select
                 value={profile.overseas_upstream_group}
@@ -705,12 +708,12 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                         onClick={() =>
                           setExpandedProxyAuth((prev) => ({ ...prev, [name]: !authOpen }))
                         }
-                        title="展开/折叠可选用户名与密码"
+                        title={t("quick.proxyAuthTitle")}
                         className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg border px-2 py-1 text-[10px] font-medium"
                         style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
                       >
                         <KeyRound className="h-3 w-3" />
-                        <span>账密</span>
+                        <span>{t("quick.proxyAuthBtn")}</span>
                         {authOpen ? (
                           <ChevronUp className="h-3 w-3" />
                         ) : (
@@ -720,7 +723,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                       <button
                         type="button"
                         onClick={() => removeProxy(name)}
-                        title="删除代理"
+                        title={t("quick.deleteProxyTitle")}
                         className="cursor-pointer rounded-lg p-1 text-rose-500 hover:bg-rose-500/15"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -735,7 +738,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                           onChange={(e) =>
                             updateProxy(name, { username: e.target.value || undefined })
                           }
-                          placeholder="可选用户名"
+                          placeholder={t("quick.proxyUserPlaceholder")}
                           autoComplete="off"
                           className="min-w-0 rounded-lg border px-2 py-1 font-mono text-[11px] outline-none"
                           style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
@@ -746,7 +749,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                           onChange={(e) =>
                             updateProxy(name, { password: e.target.value || undefined })
                           }
-                          placeholder="可选密码"
+                          placeholder={t("quick.proxyPassPlaceholder")}
                           autoComplete="new-password"
                           className="min-w-0 rounded-lg border px-2 py-1 font-mono text-[11px] outline-none"
                           style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
@@ -785,12 +788,12 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                       <span className="font-mono text-[13px] font-semibold">{gid}</span>
                       {isCnPrimary && (
                         <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                          国内主用
+                          {t("quick.roleCnPrimary")}
                         </span>
                       )}
                       {isOverseasPrimary && (
                         <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-400">
-                          海外主用
+                          {t("quick.roleOverseasPrimary")}
                         </span>
                       )}
                       {!isCnPrimary && !isOverseasPrimary && (
@@ -798,11 +801,11 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                           className="rounded-full bg-slate-500/15 px-2 py-0.5 text-[10px] font-medium"
                           style={{ color: "var(--ink-secondary)" }}
                         >
-                          自定义分组
+                          {t("quick.roleCustom")}
                         </span>
                       )}
                       <span className="font-mono text-[10px]" style={{ color: "var(--ink-muted)" }}>
-                        {group.upstreams.length} 个端点
+                        {t("quick.endpointCount", { count: group.upstreams.length })}
                       </span>
                     </div>
 
@@ -833,10 +836,10 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                         className="rounded-lg border px-2 py-1 text-[11px]"
                         style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
                       >
-                        <option value="">直连</option>
+                        <option value="">{t("common.direct")}</option>
                         {Object.keys(proxies).map((pk) => (
                           <option key={pk} value={pk}>
-                            代理: {pk}
+                            {t("common.proxyPrefix", { name: pk })}
                           </option>
                         ))}
                       </select>
@@ -844,7 +847,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                         <button
                           type="button"
                           onClick={() => handleDeleteGroup(gid)}
-                          title="删除未被引用的自定义分组"
+                          title={t("quick.deleteGroupTitle")}
                           className="cursor-pointer rounded-lg p-1 text-rose-500 transition hover:bg-rose-500/15"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -866,8 +869,8 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                             type="text"
                             value={ep.id}
                             onChange={(e) => updateEndpoint(gid, epIdx, { id: e.target.value })}
-                            placeholder="标识 id"
-                            aria-label="上游标识"
+                            placeholder={t("quick.endpointIdPlaceholder")}
+                            aria-label={t("quick.endpointIdAria")}
                             className="w-full rounded-xl border px-2.5 py-1.5 font-mono text-[11px] outline-none sm:w-32 sm:shrink-0"
                             style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
                           />
@@ -877,7 +880,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                               value={ep.url}
                               onChange={(e) => updateEndpoint(gid, epIdx, { url: e.target.value })}
                               placeholder="udp:// | tcp:// | tcp+pipeline:// | tls:// | https:// | h3:// | quic:// | doq://"
-                              aria-label="上游 URL"
+                              aria-label={t("quick.endpointUrlAria")}
                               className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 font-mono text-[11px] outline-none"
                               style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
                             />
@@ -885,7 +888,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                               type="button"
                               disabled={!canDelete}
                               onClick={() => removeEndpoint(gid, epIdx)}
-                              title={canDelete ? "删除此上游 DNS" : "每个分组至少保留 1 条上游 DNS"}
+                              title={canDelete ? t("quick.deleteEndpointTitle") : t("quick.deleteEndpointMinTitle")}
                               className="shrink-0 cursor-pointer rounded-lg p-1.5 text-rose-500 transition hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-35"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -905,7 +908,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                         className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--color-accent)]/12 px-2.5 py-1 text-[11px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent)]/20"
                       >
                         <Plus className="h-3 w-3" />
-                        <span>+ 添加上游 DNS</span>
+                        <span>{t("quick.addEndpointBtn")}</span>
                       </button>
 
                       {!isCnPrimary && !isOverseasPrimary && (
@@ -920,7 +923,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                               tplScope === "cn" ? "bg-[var(--color-accent)] text-white" : "",
                             ].join(" ")}
                           >
-                            国内模板
+                            {t("quick.tplCnTab")}
                           </button>
                           <button
                             type="button"
@@ -932,7 +935,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                               tplScope === "overseas" ? "bg-[var(--color-accent)] text-white" : "",
                             ].join(" ")}
                           >
-                            海外模板
+                            {t("quick.tplOverseasTab")}
                           </button>
                         </div>
                       )}
@@ -940,7 +943,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
 
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[10px] font-medium" style={{ color: "var(--ink-muted)" }}>
-                        常用模板一键添加：
+                        {t("quick.tplLabel")}
                       </span>
                       {templates.map((tpl) => {
                         const exists = group.upstreams.some(
@@ -952,7 +955,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                             type="button"
                             disabled={exists}
                             onClick={() => addTemplateEndpoint(gid, tpl)}
-                            title={exists ? `已包含 ${tpl.url}` : `添加 ${tpl.url}`}
+                            title={exists ? t("quick.tplAddedTitle", { url: tpl.url }) : t("quick.tplAddTitle", { url: tpl.url })}
                             className={[
                               "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition",
                               exists
@@ -966,7 +969,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                             }
                           >
                             {exists ? <Check className="h-2.5 w-2.5" /> : <Plus className="h-2.5 w-2.5" />}
-                            <span>{tpl.label}</span>
+                            <span>{t(tpl.labelKey)}</span>
                           </button>
                         );
                       })}
@@ -976,7 +979,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                   {/* Bootstrap DNS & Timeout */}
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <label className="flex flex-col gap-1 text-[11px] sm:col-span-2">
-                      <span style={{ color: "var(--ink-muted)" }}>Bootstrap DNS（逗号分隔 IP:Port）</span>
+                      <span style={{ color: "var(--ink-muted)" }}>{t("quick.bootstrapLabel")}</span>
                       <input
                         type="text"
                         value={bootstrapDrafts[gid] ?? (group.bootstrap ?? []).join(", ")}
@@ -989,13 +992,13 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                             .filter(Boolean);
                           updateGroup(gid, (cur) => ({ ...cur, bootstrap: parsed }));
                         }}
-                        placeholder="如 223.5.5.5:53, 119.29.29.29:53"
+                        placeholder={t("quick.bootstrapPlaceholder")}
                         className="min-w-0 rounded-xl border px-2.5 py-1 font-mono text-[11px] outline-none"
                         style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
                       />
                     </label>
                     <label className="flex flex-col gap-1 text-[11px]">
-                      <span style={{ color: "var(--ink-muted)" }}>超时 timeout_ms</span>
+                      <span style={{ color: "var(--ink-muted)" }}>{t("quick.timeoutLabel")}</span>
                       <input
                         type="number"
                         min={100}
@@ -1023,7 +1026,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Shield className="h-4 w-4 text-sky-500" />
-              <h2 className="text-[15px] font-semibold">核心分流、缓存与 IPv6 策略</h2>
+              <h2 className="text-[15px] font-semibold">{t("quick.policyTitle")}</h2>
             </div>
 
             <div
@@ -1032,10 +1035,10 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
             >
               {(
                 [
-                  { id: "strip_aaaa", label: "彻底剥离 AAAA" },
-                  { id: "prefer_ipv4", label: "IPv4 优先" },
-                  { id: "normal", label: "双栈放行" },
-                ] as { id: Ipv6Policy; label: string }[]
+                  { id: "strip_aaaa", labelKey: "quick.ipv6.stripAaaa" },
+                  { id: "prefer_ipv4", labelKey: "quick.ipv6.preferIpv4" },
+                  { id: "normal", labelKey: "quick.ipv6.normal" },
+                ] as { id: Ipv6Policy; labelKey: MessageKey }[]
               ).map((opt) => (
                 <button
                   key={opt.id}
@@ -1047,7 +1050,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                   ].join(" ")}
                   style={profile.ipv6_policy === opt.id ? undefined : { color: "var(--ink-secondary)" }}
                 >
-                  {opt.label}
+                  {t(opt.labelKey)}
                 </button>
               ))}
             </div>
@@ -1057,38 +1060,38 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
             {(
               [
                 {
-                  label: "拦截 Type 65 (HTTPS/SVCB)",
-                  desc: "防止客户端经由 ipv6hint / ECH 绕过分流",
+                  labelKey: "quick.sw.type65.label" as const,
+                  descKey: "quick.sw.type65.desc" as const,
                   checked: profile.block_type65,
                   toggle: () => updateProfile({ block_type65: !profile.block_type65 }),
                 },
                 {
-                  label: "Apple 域名竞速优化",
-                  desc: "优先国内 CDN，主路超时自动回退备用上游",
+                  labelKey: "quick.sw.apple.label" as const,
+                  descKey: "quick.sw.apple.desc" as const,
                   checked: profile.apple_optimization,
                   toggle: () => updateProfile({ apple_optimization: !profile.apple_optimization }),
                 },
                 {
-                  label: "严格防 DNS 泄漏",
-                  desc: "未知域名不发国内上游，直走海外加密组",
+                  labelKey: "quick.sw.leak.label" as const,
+                  descKey: "quick.sw.leak.desc" as const,
                   checked: profile.dns_leak_guard,
                   toggle: () => updateProfile({ dns_leak_guard: !profile.dns_leak_guard }),
                 },
                 {
-                  label: "流媒体独立分流",
-                  desc: "匹配流媒体规则集后指向海外代理组",
+                  labelKey: "quick.sw.stream.label" as const,
+                  descKey: "quick.sw.stream.desc" as const,
                   checked: profile.stream_media_split,
                   toggle: () => updateProfile({ stream_media_split: !profile.stream_media_split }),
                 },
                 {
-                  label: "AdBlock 广告过滤",
-                  desc: "启用广告与追踪规则集阻断（返回 0.0.0.0）",
+                  labelKey: "quick.sw.adblock.label" as const,
+                  descKey: "quick.sw.adblock.desc" as const,
                   checked: profile.adblock,
                   toggle: () => updateProfile({ adblock: !profile.adblock }),
                 },
                 {
-                  label: "静态 Hosts 与 Domain Redirect",
-                  desc: "优先匹配本地 Hosts 与 CNAME 重定向映射",
+                  labelKey: "quick.sw.hostsRedirect.label" as const,
+                  descKey: "quick.sw.hostsRedirect.desc" as const,
                   checked: profile.enable_hosts && profile.enable_redirect,
                   toggle: () => {
                     const next = !(profile.enable_hosts && profile.enable_redirect);
@@ -1096,8 +1099,8 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                   },
                 },
                 {
-                  label: "Cloudflare IP 优选",
-                  desc: "对命中 Cloudflare CIDR 的响应进行节点优选洗牌",
+                  labelKey: "quick.sw.cf.label" as const,
+                  descKey: "quick.sw.cf.desc" as const,
                   checked: Boolean(profile.cloudflare_opt?.enabled),
                   toggle: () =>
                     updateProfile({
@@ -1108,8 +1111,8 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
                     }),
                 },
                 {
-                  label: "策略隔离缓存 & Prefetch 预取",
-                  desc: "启用 Scoped Lazy Cache 并开启热点过期前主动续期",
+                  labelKey: "quick.sw.cache.label" as const,
+                  descKey: "quick.sw.cache.desc" as const,
                   checked: profile.enable_cache && Boolean(primaryCache?.prefetch ?? true),
                   toggle: () => {
                     const nextEnable = !profile.enable_cache;
@@ -1132,16 +1135,16 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
               ] as const
             ).map((item) => (
               <button
-                key={item.label}
+                key={item.labelKey}
                 type="button"
                 onClick={item.toggle}
                 className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition hover:bg-white/35 dark:hover:bg-white/6"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               >
                 <div className="min-w-0">
-                  <div className="text-[13px] font-medium">{item.label}</div>
+                  <div className="text-[13px] font-medium">{t(item.labelKey)}</div>
                   <div className="mt-0.5 text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                    {item.desc}
+                    {t(item.descKey)}
                   </div>
                 </div>
                 <span
@@ -1163,7 +1166,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
 
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="flex flex-col gap-1 text-[12px]">
-              <span style={{ color: "var(--ink-muted)" }}>Fallback 触发阈值 (ms)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("quick.fallbackThresholdLabel")}</span>
               <input
                 type="number"
                 min={20}
@@ -1177,7 +1180,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
               />
             </label>
             <label className="flex flex-col gap-1 text-[12px]">
-              <span style={{ color: "var(--ink-muted)" }}>TTL Min / Max (s)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("quick.ttlRangeLabel")}</span>
               <div className="flex items-center gap-1.5">
                 <input
                   type="number"
@@ -1198,7 +1201,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
               </div>
             </label>
             <label className="flex flex-col gap-1 text-[12px]">
-              <span style={{ color: "var(--ink-muted)" }}>静态 ECS / 模式</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("quick.ecsModeLabel")}</span>
               <select
                 value={profile.ecs?.mode ?? "pass_through"}
                 onChange={(e) =>
@@ -1230,10 +1233,15 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Layers className="h-4 w-4 text-sky-500" />
-              <h2 className="text-[15px] font-semibold">编译后 DAG 阶段预览</h2>
+              <h2 className="text-[15px] font-semibold">{t("quick.previewTitle")}</h2>
             </div>
             <span className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
-              {previewPipeline ? `${previewPipeline.nodes.length} 节点 · ${previewPipeline.edges.length} 边` : "编译中"}
+              {previewPipeline
+                ? t("quick.previewStats", {
+                    nodes: previewPipeline.nodes.length,
+                    edges: previewPipeline.edges.length,
+                  })
+                : t("quick.previewCompiling")}
             </span>
           </div>
 
@@ -1241,7 +1249,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
             <div className="rounded-xl border border-amber-500/35 bg-amber-500/12 p-3 text-[11px] text-amber-700 dark:text-amber-300">
               <div className="flex items-center gap-1.5 font-semibold">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                <span>预设校验警告/错误</span>
+                <span>{t("quick.previewWarnTitle")}</span>
               </div>
               <ul className="mt-1 list-disc pl-4">
                 {(previewReport.errors ?? []).map((e, i) => (
@@ -1298,7 +1306,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
               className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[var(--color-accent)] px-4 py-2.5 text-[13px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(0,113,227,0.55)] transition hover:brightness-110 disabled:opacity-60"
             >
               {toast?.kind === "ok" ? <Check className="h-4 w-4" /> : <RefreshCw className={["h-4 w-4", saving ? "animate-spin" : ""].join(" ")} />}
-              <span>{saving ? "正在校验并热重载..." : "保存并原子热重载"}</span>
+              <span>{saving ? t("quick.applyReloading") : t("quick.applyBtn")}</span>
             </button>
 
             <button
@@ -1309,7 +1317,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
               style={{ color: "var(--ink-primary)" }}
             >
               <Sparkles className="h-4 w-4 text-indigo-500" />
-              <span>转为自定义 DAG 画布编排</span>
+              <span>{t("quick.detachToStudioBtn")}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -1319,7 +1327,7 @@ export function QuickSetupScreen({ onConfigSynced }: QuickSetupProps) {
             style={{ borderColor: "var(--glass-border-subtle)", color: "var(--ink-muted)" }}
           >
             <Server className="h-4 w-4 shrink-0 text-emerald-500" />
-            <span>转为自定义画布后将保留当前已编译 DAG、规则集与内存缓存。</span>
+            <span>{t("quick.detachHint")}</span>
           </div>
         </div>
       </aside>

@@ -1,5 +1,6 @@
 import { Sliders, Trash2 } from "lucide-react";
-import { NODE_TYPE_META } from "../lib/dagMeta";
+import { getNodeTypeTitle, NODE_TYPE_META } from "../lib/dagMeta";
+import { useI18n } from "../lib/i18n";
 import type {
   HarukaConfig,
   InboundProtocol,
@@ -26,13 +27,14 @@ function splitCsv(raw: string): string[] {
 }
 
 export function NodeInspector({ node, config, onChange, onDelete }: NodeInspectorProps) {
+  const { t } = useI18n();
   if (!node) {
     return (
       <aside className="glass-dense flex flex-col justify-center gap-2 rounded-[24px] p-5 text-center xl:col-span-3">
         <Sliders className="mx-auto h-6 w-6 opacity-40" />
-        <div className="text-[13px] font-medium">未选中节点</div>
+        <div className="text-[13px] font-medium">{t("inspector.emptyTitle")}</div>
         <p className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
-          点击画布中的任意节点以检视并编辑其真实 IR 参数与 UI 标签
+          {t("inspector.emptyDesc")}
         </p>
       </aside>
     );
@@ -60,7 +62,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Sliders className="h-4 w-4 text-sky-500" />
-          <h2 className="text-[14px] font-semibold">节点检视器</h2>
+          <h2 className="text-[14px] font-semibold">{t("inspector.title")}</h2>
         </div>
         <span
           className="rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold"
@@ -79,18 +81,18 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
           ID: <span style={{ color: "var(--ink-primary)" }}>{node.id}</span>
         </div>
         <label className="flex flex-col gap-1 text-[11px]">
-          <span style={{ color: "var(--ink-muted)" }}>节点标签 (ui.label)</span>
+          <span style={{ color: "var(--ink-muted)" }}>{t("inspector.labelField")}</span>
           <input
             type="text"
             value={node.ui?.label ?? ""}
             onChange={(e) => updateUi({ label: e.target.value || undefined })}
-            placeholder={meta.title}
+            placeholder={getNodeTypeTitle(node.type, t)}
             className="rounded-xl border px-2.5 py-1.5 text-[12px] outline-none"
             style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-dense)" }}
           />
         </label>
         <label className="flex cursor-pointer items-center justify-between pt-0.5 text-[12px]">
-          <span style={{ color: "var(--ink-secondary)" }}>折叠节点摘要 (ui.collapsed)</span>
+          <span style={{ color: "var(--ink-secondary)" }}>{t("inspector.collapsedField")}</span>
           <input
             type="checkbox"
             checked={Boolean(node.ui?.collapsed)}
@@ -104,7 +106,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
         {node.type === "hosts" && (
           <>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>规则集 ID (rule_set_id)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.ruleSetId")}</span>
               <input
                 list="haruka-rule-sets"
                 value={node.rule_set_id}
@@ -130,7 +132,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
         {node.type === "redirect" && (
           <>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>规则集 ID (rule_set_id)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.ruleSetId")}</span>
               <input
                 list="haruka-rule-sets"
                 value={node.rule_set_id}
@@ -156,7 +158,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
         {node.type === "cache" && (
           <>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>缓存实例 (cache_id)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.cacheId")}</span>
               <select
                 value={node.cache_id}
                 onChange={(e) => onChange({ ...node, cache_id: e.target.value })}
@@ -174,7 +176,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
               </select>
             </label>
             <label className="flex cursor-pointer items-center justify-between">
-              <span style={{ color: "var(--ink-secondary)" }}>回写响应到缓存 (write_back)</span>
+              <span style={{ color: "var(--ink-secondary)" }}>{t("inspector.writeBack")}</span>
               <input
                 type="checkbox"
                 checked={node.write_back}
@@ -182,12 +184,12 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>跳过缓存规则集 (逗号分隔)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.skipRuleSets")}</span>
               <input
                 type="text"
                 value={(node.skip_rule_sets ?? []).join(", ")}
                 onChange={(e) => onChange({ ...node, skip_rule_sets: splitCsv(e.target.value) })}
-                placeholder="例如: ddns_domains"
+                placeholder={t("inspector.skipRuleSetsPlaceholder")}
                 className="rounded-xl border px-2.5 py-1.5 font-mono text-[12px]"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               />
@@ -198,7 +200,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
         {node.type === "rule_router" && (
           <>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>匹配模式 (match_mode)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.matchMode")}</span>
               <select
                 value={node.match_mode}
                 onChange={(e) =>
@@ -207,12 +209,12 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
                 className="rounded-xl border px-2.5 py-1.5 font-mono text-[12px]"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               >
-                <option value="any">any (任意条件命中)</option>
-                <option value="all">all (全部条件命中)</option>
+                <option value="any">{t("inspector.matchAny")}</option>
+                <option value="all">{t("inspector.matchAll")}</option>
               </select>
             </label>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>域名规则集 (domain_rule_sets)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.domainRuleSets")}</span>
               <input
                 type="text"
                 value={(node.domain_rule_sets ?? []).join(", ")}
@@ -225,7 +227,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>客户端 IP 规则集 (client_ip_rule_sets)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.clientIpRuleSets")}</span>
               <input
                 type="text"
                 value={(node.client_ip_rule_sets ?? []).join(", ")}
@@ -237,7 +239,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>QTypes (逗号分隔如 A, AAAA, HTTPS)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.qtypes")}</span>
               <input
                 type="text"
                 value={(node.qtypes ?? []).join(", ")}
@@ -247,7 +249,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
               />
             </label>
             <div className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>入站协议过滤 (protocols)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.protocols")}</span>
               <div className="flex flex-wrap gap-1.5">
                 {INBOUND_PROTOCOLS.map((p) => {
                   const active = (node.protocols ?? []).includes(p);
@@ -279,7 +281,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
         {node.type === "reject" && (
           <>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>拒绝动作 (action)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.rejectAction")}</span>
               <select
                 value={node.action}
                 onChange={(e) => onChange({ ...node, action: e.target.value as RejectAction })}
@@ -289,11 +291,11 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
                 <option value="null_ip">null_ip (0.0.0.0 / ::)</option>
                 <option value="nxdomain">nxdomain</option>
                 <option value="refused">refused</option>
-                <option value="drop">drop (静默丢弃)</option>
+                <option value="drop">{t("inspector.rejectDrop")}</option>
               </select>
             </label>
             <label className="flex cursor-pointer items-center justify-between">
-              <span style={{ color: "var(--ink-secondary)" }}>仅拦截 Type 64/65</span>
+              <span style={{ color: "var(--ink-secondary)" }}>{t("inspector.blockType65Only")}</span>
               <input
                 type="checkbox"
                 checked={node.block_type65_only}
@@ -317,7 +319,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
         {node.type === "upstream_pool" && (
           <>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>上游组 ID (group_id)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.groupId")}</span>
               <select
                 value={node.group_id}
                 onChange={(e) => onChange({ ...node, group_id: e.target.value })}
@@ -335,33 +337,33 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
               </select>
             </label>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>校验响应 IP 属于 (verify_resp_ip_in)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.verifyIpIn")}</span>
               <input
                 list="haruka-rule-sets"
                 value={node.verify_resp_ip_in ?? ""}
                 onChange={(e) =>
                   onChange({ ...node, verify_resp_ip_in: e.target.value || undefined })
                 }
-                placeholder="可选 (如 cn_ip)"
+                placeholder={t("inspector.verifyIpInPlaceholder")}
                 className="rounded-xl border px-2.5 py-1.5 font-mono text-[12px]"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>校验响应 IP 不属于 (verify_resp_ip_not_in)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.verifyIpNotIn")}</span>
               <input
                 list="haruka-rule-sets"
                 value={node.verify_resp_ip_not_in ?? ""}
                 onChange={(e) =>
                   onChange({ ...node, verify_resp_ip_not_in: e.target.value || undefined })
                 }
-                placeholder="可选"
+                placeholder={t("common.optional")}
                 className="rounded-xl border px-2.5 py-1.5 font-mono text-[12px]"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               />
             </label>
             <label className="flex cursor-pointer items-center justify-between">
-              <span style={{ color: "var(--ink-secondary)" }}>要求非空应答 (require_non_empty)</span>
+              <span style={{ color: "var(--ink-secondary)" }}>{t("inspector.requireNonEmpty")}</span>
               <input
                 type="checkbox"
                 checked={node.require_non_empty}
@@ -374,7 +376,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
         {node.type === "fallback_race" && (
           <>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>触发回退阈值 (threshold_ms)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.thresholdMs")}</span>
               <input
                 type="number"
                 min={1}
@@ -387,7 +389,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
               />
             </label>
             <label className="flex cursor-pointer items-center justify-between">
-              <span style={{ color: "var(--ink-secondary)" }}>双路同时并发 (always_standby)</span>
+              <span style={{ color: "var(--ink-secondary)" }}>{t("inspector.alwaysStandby")}</span>
               <input
                 type="checkbox"
                 checked={node.always_standby}
@@ -395,7 +397,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>备路超时 (secondary_timeout_ms)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.secondaryTimeoutMs")}</span>
               <input
                 type="number"
                 min={0}
@@ -406,7 +408,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
                     secondary_timeout_ms: e.target.value ? Number(e.target.value) : undefined,
                   })
                 }
-                placeholder="默认不限制"
+                placeholder={t("inspector.noLimitPlaceholder")}
                 className="rounded-xl border px-2.5 py-1.5 font-mono text-[12px]"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               />
@@ -417,7 +419,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
         {node.type === "response_modifier" && (
           <>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>IPv6 策略 (ipv6_policy)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.ipv6Policy")}</span>
               <select
                 value={node.ipv6_policy}
                 onChange={(e) => onChange({ ...node, ipv6_policy: e.target.value as Ipv6Policy })}
@@ -462,20 +464,20 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
               </label>
             </div>
             <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--ink-muted)" }}>DDNS 规则集 ID (ddns_rule_set_id)</span>
+              <span style={{ color: "var(--ink-muted)" }}>{t("inspector.ddnsRuleSetId")}</span>
               <input
                 list="haruka-rule-sets"
                 value={node.ddns_rule_set_id ?? ""}
                 onChange={(e) =>
                   onChange({ ...node, ddns_rule_set_id: e.target.value || undefined })
                 }
-                placeholder="可选"
+                placeholder={t("common.optional")}
                 className="rounded-xl border px-2.5 py-1.5 font-mono text-[12px]"
                 style={{ borderColor: "var(--glass-border-subtle)", background: "var(--glass-pill)" }}
               />
             </label>
             <label className="flex cursor-pointer items-center justify-between">
-              <span style={{ color: "var(--ink-secondary)" }}>Cloudflare IP 优选</span>
+              <span style={{ color: "var(--ink-secondary)" }}>{t("inspector.cloudflareOpt")}</span>
               <input
                 type="checkbox"
                 checked={Boolean(node.cloudflare_opt?.enabled)}
@@ -495,7 +497,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
 
         {(node.type === "entry" || node.type === "accept") && (
           <p className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
-            此节点无额外业务参数，仅作为 DAG 拓扑起点或终结出站端口。
+            {t("inspector.noExtraParams")}
           </p>
         )}
       </div>
@@ -513,7 +515,7 @@ export function NodeInspector({ node, config, onChange, onDelete }: NodeInspecto
           className="mt-auto inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] font-medium text-rose-600 transition hover:bg-rose-500/20 dark:text-rose-400"
         >
           <Trash2 className="h-3.5 w-3.5" />
-          <span>删除节点</span>
+          <span>{t("inspector.deleteNode")}</span>
         </button>
       )}
     </aside>

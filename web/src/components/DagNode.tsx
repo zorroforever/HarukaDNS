@@ -12,6 +12,7 @@ import {
   Server,
 } from "lucide-react";
 import { handleColor, NODE_TYPE_META, summarizeNodeConfig, type NodeTypeName } from "../lib/dagMeta";
+import { useI18n } from "../lib/i18n";
 import type { PipelineNode } from "../types/api";
 
 export interface HarukaFlowNodeData extends Record<string, unknown> {
@@ -39,6 +40,7 @@ const TYPE_ICONS: Record<NodeTypeName, React.ComponentType<{ className?: string 
 };
 
 export function DagNode({ data, selected }: NodeProps<HarukaFlowNode>) {
+  const { t } = useI18n();
   const { ir, hits, errors, isCycle, isIssue, isTraced } = data;
   const meta = NODE_TYPE_META[ir.type];
   const Icon = TYPE_ICONS[ir.type];
@@ -91,7 +93,7 @@ export function DagNode({ data, selected }: NodeProps<HarukaFlowNode>) {
 
       {!collapsed && (
         <p className="mt-1.5 truncate font-mono text-[10px]" style={{ color: "var(--ink-muted)" }}>
-          {summarizeNodeConfig(ir)}
+          {summarizeNodeConfig(ir, t)}
         </p>
       )}
 
@@ -115,7 +117,7 @@ export function DagNode({ data, selected }: NodeProps<HarukaFlowNode>) {
               id={h}
               type="source"
               position={Position.Right}
-              title={`输出端口: ${h}`}
+              title={t("dag.handleTitle", { handle: h })}
               style={{
                 top: `${topPct}%`,
                 width: 10,

@@ -5,6 +5,7 @@ import "./app.css";
 import { api, ApiClientError, setOnUnauthorized } from "./lib/api";
 import { useLiveSocket } from "./lib/ws";
 import { AuthGate } from "./components/AuthGate";
+import { I18nProvider, useI18n } from "./lib/i18n";
 import { SecurityModal } from "./components/SecurityModal";
 import { Shell } from "./components/Shell";
 import { OverviewScreen } from "./screens/Overview";
@@ -23,6 +24,7 @@ import type {
 } from "./types/api";
 
 function AppRoot() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [dark, setDark] = useState<boolean>(() => {
     try {
@@ -138,7 +140,7 @@ function AppRoot() {
   if (checkingAuth) {
     return (
       <div className="flex min-h-screen items-center justify-center text-[13px]" style={{ color: "var(--ink-muted)" }}>
-        正在连接 HarukaDNS 控制面...
+        {t("common.connecting")}
       </div>
     );
   }
@@ -211,8 +213,10 @@ function AppRoot() {
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <AppRoot />
-    </BrowserRouter>
+    <I18nProvider>
+      <BrowserRouter>
+        <AppRoot />
+      </BrowserRouter>
+    </I18nProvider>
   </React.StrictMode>
 );
