@@ -22,6 +22,16 @@
 
 在吸收 `mosdns` / `luci-app-mosdns` 经典分流理念的基础上，HarukaDNS 彻底解耦了 OpenWrt 平台限制与手写 YAML 门槛：通过统一声明式中间表示（Pipeline IR），同时提供 **一键快捷场景预设** 与 **可自由拖拽连线的可视化 DAG 分流画布（`@xyflow/react`）**，并原生具备 `ArcSwap` 零停机热重载、逐节点 **Waterfall Query Trace** 链路追踪以及可视化缓存检视器。
 
+## 界面预览
+
+| 态势总览（浅色冰川液态玻璃） | 快捷场景与自定义国内外上游 DNS |
+| :---: | :---: |
+| ![态势总览](docs/assets/screenshot-overview-light.png) | ![快捷场景与自定义上游](docs/assets/screenshot-quick-setup.png) |
+
+| 多级分流 DAG 画布（深色曜石液态玻璃） | 实时日志与 Waterfall Query Trace |
+| :---: | :---: |
+| ![多级分流画布](docs/assets/screenshot-studio-dark.png) | ![实时日志与追踪](docs/assets/screenshot-trace-dark.png) |
+
 ## 核心特性
 
 ### 全协议 DNS 入站与出站

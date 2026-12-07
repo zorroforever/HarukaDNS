@@ -22,6 +22,16 @@ English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
 Inspired by split-DNS workflows such as `mosdns` / `luci-app-mosdns`, HarukaDNS removes OpenWrt/YAML friction by unifying **one-click scenario presets** and a **visual draggable DAG pipeline studio** (`@xyflow/react`) over one declarative configuration IR, backed by zero-downtime `ArcSwap` hot reload, real-time Waterfall Query Trace, and a live Cache Inspector.
 
+## Screenshots
+
+| Overview (Glacier Light Liquid Glass) | Quick Setup & Custom Upstreams |
+| :---: | :---: |
+| ![Overview](docs/assets/screenshot-overview-light.png) | ![Quick Setup](docs/assets/screenshot-quick-setup.png) |
+
+| Visual DAG Pipeline Studio (Obsidian Dark) | Real-Time Logs & Query Trace |
+| :---: | :---: |
+| ![DAG Studio](docs/assets/screenshot-studio-dark.png) | ![Query Trace](docs/assets/screenshot-trace-dark.png) |
+
 ## Features
 
 ### Full-Protocol DNS Stack

@@ -22,6 +22,16 @@
 
 `mosdns` や `luci-app-mosdns` の柔軟なスプリット DNS 設計をベースに、OpenWrt 依存や手書き YAML の煩雑さを解消。単一の宣言的 IR 上で **ワンクリックのプリセット設定** と **ドラッグ＆ドロップ可能な DAG パイプラインスタジオ（`@xyflow/react`）** をシームレスに切り替えられ、`ArcSwap` による無停止ホットリロード、ノード単位の **Waterfall Query Trace**、ライブキャッシュインスペクターを備えています。
 
+## スクリーンショット
+
+| ダッシュボード（ライト・Liquid Glass） | クイック設定・カスタム上流 DNS |
+| :---: | :---: |
+| ![ダッシュボード](docs/assets/screenshot-overview-light.png) | ![クイック設定](docs/assets/screenshot-quick-setup.png) |
+
+| DAG パイプラインスタジオ（ダーク・Liquid Glass） | リアルタイムログ＆Query Trace |
+| :---: | :---: |
+| ![DAG スタジオ](docs/assets/screenshot-studio-dark.png) | ![クエリトレース](docs/assets/screenshot-trace-dark.png) |
+
 ## 主な機能
 
 ### フルプロトコル DNS スタック
