@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -12,7 +12,7 @@ use haruka_proto::DnsPacket;
 use hickory_proto::op::Message;
 use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use quinn::crypto::rustls::QuicClientConfig;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UdpSocket;
@@ -27,6 +27,8 @@ use crate::proxy::connect_tcp_stream;
 
 const MAX_DNS_FRAME_SIZE: usize = 65_535;
 const TCP_PIPELINE_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const DOH_H2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(20);
+const DOH_H2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Parsed upstream endpoint protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,12 +236,7 @@ pub fn build_transport_with_ca(
                 endpoint.ca_cert_path.as_deref(),
                 endpoint.insecure_skip_verify,
             )?;
-            Arc::new(DohTransport {
-                endpoint,
-                bootstrap,
-                proxy,
-                connector,
-            })
+            Arc::new(DohTransport::new(endpoint, bootstrap, proxy, connector))
         }
         UpstreamProtocol::Doh3 => {
             let tls_cfg = build_client_tls_config(
@@ -722,14 +719,255 @@ impl UpstreamTransport for DotTransport {
 }
 
 // ============================================================================
-// DoH Transport (RFC 8484 POST via hyper H2/H1 over tokio-rustls)
+// DoH Transport (RFC 8484 POST via hyper pooled H2 / H1 fallback over tokio-rustls)
 // ============================================================================
+
+#[derive(Clone)]
+struct PooledH2Client {
+    generation: u64,
+    sender: hyper::client::conn::http2::SendRequest<Full<Bytes>>,
+}
+
+enum DohAttempt {
+    PooledH2(PooledH2Client),
+    Http1(hyper::Response<hyper::body::Incoming>),
+}
 
 struct DohTransport {
     endpoint: ParsedEndpoint,
     bootstrap: Arc<BootstrapResolver>,
     proxy: Option<ProxyConfig>,
     connector: TlsConnector,
+    h2_pool: Mutex<Option<PooledH2Client>>,
+    next_generation: AtomicU64,
+}
+
+impl DohTransport {
+    fn new(
+        endpoint: ParsedEndpoint,
+        bootstrap: Arc<BootstrapResolver>,
+        proxy: Option<ProxyConfig>,
+        connector: TlsConnector,
+    ) -> Self {
+        Self {
+            endpoint,
+            bootstrap,
+            proxy,
+            connector,
+            h2_pool: Mutex::new(None),
+            next_generation: AtomicU64::new(1),
+        }
+    }
+
+    fn build_post_request(&self, wire: &[u8]) -> UpstreamResult<Request<Full<Bytes>>> {
+        let uri = format!("https://{}{}", self.endpoint.authority(), self.endpoint.doh_path);
+        Request::builder()
+            .method(Method::POST)
+            .uri(&uri)
+            .header(http::header::HOST, self.endpoint.authority())
+            .header(http::header::CONTENT_TYPE, "application/dns-message")
+            .header(http::header::ACCEPT, "application/dns-message")
+            .header(http::header::CONTENT_LENGTH, wire.len())
+            .body(Full::new(Bytes::copy_from_slice(wire)))
+            .map_err(|e| UpstreamError::Http(e.to_string()))
+    }
+
+    async fn remaining_timeout(&self, deadline: Instant) -> UpstreamResult<Duration> {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return Err(UpstreamError::Timeout(
+                self.endpoint.timeout.as_millis() as u64,
+            ));
+        }
+        Ok(rem)
+    }
+
+    async fn read_http_response(
+        resp: hyper::Response<hyper::body::Incoming>,
+    ) -> UpstreamResult<Bytes> {
+        let status = resp.status();
+        let body = resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| UpstreamError::Http(format!("read DoH body failed: {e}")))?
+            .to_bytes();
+
+        if status != StatusCode::OK {
+            return Err(UpstreamError::Http(format!(
+                "DoH server returned HTTP {status}"
+            )));
+        }
+        Ok(body)
+    }
+
+    async fn open_tls_stream(
+        &self,
+        deadline: Instant,
+    ) -> UpstreamResult<tokio_rustls::client::TlsStream<crate::proxy::BoxedStream>> {
+        let ips = resolve_for_stream(&self.bootstrap, &self.endpoint.host, &self.proxy).await?;
+        let rem = self.remaining_timeout(deadline).await?;
+        let tcp = connect_tcp_stream(
+            &self.endpoint.host,
+            self.endpoint.port,
+            &ips,
+            self.proxy.as_ref(),
+            rem,
+        )
+        .await?;
+
+        let server_name = parse_server_name(&self.endpoint.host)?;
+        let rem = self.remaining_timeout(deadline).await?;
+        tokio::time::timeout(rem, self.connector.connect(server_name, tcp))
+            .await
+            .map_err(|_| UpstreamError::Timeout(self.endpoint.timeout.as_millis() as u64))?
+            .map_err(|e| UpstreamError::Tls(format!("DoH TLS handshake failed: {e}")))
+    }
+
+    async fn acquire_connection(
+        &self,
+        deadline: Instant,
+        wire: &[u8],
+    ) -> UpstreamResult<(DohAttempt, bool)> {
+        let rem = self.remaining_timeout(deadline).await?;
+        let mut guard = tokio::time::timeout(rem, self.h2_pool.lock())
+            .await
+            .map_err(|_| UpstreamError::Timeout(self.endpoint.timeout.as_millis() as u64))?;
+
+        if let Some(existing) = guard.as_ref() {
+            if !existing.sender.is_closed() {
+                return Ok((DohAttempt::PooledH2(existing.clone()), true));
+            }
+            *guard = None;
+        }
+
+        let tls_stream = self.open_tls_stream(deadline).await?;
+        let is_h2 = tls_stream.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
+        let io = TokioIo::new(tls_stream);
+
+        if is_h2 {
+            let rem = self.remaining_timeout(deadline).await?;
+            let mut builder = hyper::client::conn::http2::Builder::new(TokioExecutor::new());
+            builder
+                .timer(TokioTimer::new())
+                .keep_alive_interval(Some(DOH_H2_KEEP_ALIVE_INTERVAL))
+                .keep_alive_timeout(DOH_H2_KEEP_ALIVE_TIMEOUT)
+                .keep_alive_while_idle(true);
+
+            let (sender, conn) = tokio::time::timeout(rem, builder.handshake(io))
+                .await
+                .map_err(|_| UpstreamError::Timeout(self.endpoint.timeout.as_millis() as u64))?
+                .map_err(|e| UpstreamError::Http(format!("H2 handshake failed: {e}")))?;
+
+            tokio::spawn(async move {
+                if let Err(err) = conn.await {
+                    tracing::debug!(error = %err, "DoH HTTP/2 connection closed");
+                }
+            });
+
+            let client = PooledH2Client {
+                generation: self.next_generation.fetch_add(1, Ordering::Relaxed),
+                sender,
+            };
+            *guard = Some(client.clone());
+            return Ok((DohAttempt::PooledH2(client), false));
+        }
+
+        // Release H2 pool lock before running one-shot HTTP/1.1 handshake + request.
+        drop(guard);
+
+        let rem = self.remaining_timeout(deadline).await?;
+        let http_req = self.build_post_request(wire)?;
+        let resp = tokio::time::timeout(rem, async {
+            let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
+                .await
+                .map_err(|e| UpstreamError::Http(format!("H1 handshake failed: {e}")))?;
+            tokio::spawn(async move {
+                if let Err(err) = conn.await {
+                    tracing::debug!(error = %err, "DoH HTTP/1.1 connection closed");
+                }
+            });
+            sender
+                .send_request(http_req)
+                .await
+                .map_err(|e| UpstreamError::Http(format!("H1 request failed: {e}")))
+        })
+        .await
+        .map_err(|_| UpstreamError::Timeout(self.endpoint.timeout.as_millis() as u64))??;
+
+        Ok((DohAttempt::Http1(resp), false))
+    }
+
+    async fn invalidate_h2_if_matches(&self, generation: u64) {
+        let mut guard = self.h2_pool.lock().await;
+        if guard.as_ref().is_some_and(|c| c.generation == generation) {
+            *guard = None;
+        }
+    }
+
+    async fn send_once(
+        &self,
+        deadline: Instant,
+        wire: &[u8],
+    ) -> Result<Bytes, (UpstreamError, Option<u64>)> {
+        let (attempt, reused) = self
+            .acquire_connection(deadline, wire)
+            .await
+            .map_err(|e| (e, None))?;
+
+        match attempt {
+            DohAttempt::PooledH2(mut client) => {
+                let retry_gen = if reused { Some(client.generation) } else { None };
+                let http_req = self.build_post_request(wire).map_err(|e| (e, None))?;
+                let rem = self.remaining_timeout(deadline).await.map_err(|e| (e, None))?;
+
+                let body = tokio::time::timeout(rem, async {
+                    client
+                        .sender
+                        .ready()
+                        .await
+                        .map_err(|e| UpstreamError::Http(format!("H2 sender not ready: {e}")))?;
+                    let resp = client
+                        .sender
+                        .send_request(http_req)
+                        .await
+                        .map_err(|e| UpstreamError::Http(format!("H2 request failed: {e}")))?;
+                    Self::read_http_response(resp).await
+                })
+                .await
+                .map_err(|_| {
+                    (
+                        UpstreamError::Timeout(self.endpoint.timeout.as_millis() as u64),
+                        None,
+                    )
+                })?
+                .map_err(|err| {
+                    // Only transport/stream errors on a reused H2 connection qualify for retry,
+                    // never non-200 HTTP status responses from an intact server.
+                    let retryable = match &err {
+                        UpstreamError::Http(msg) => !msg.starts_with("DoH server returned HTTP "),
+                        _ => false,
+                    };
+                    (err, if retryable { retry_gen } else { None })
+                })?;
+
+                Ok(body)
+            }
+            DohAttempt::Http1(resp) => {
+                let rem = self.remaining_timeout(deadline).await.map_err(|e| (e, None))?;
+                let body = tokio::time::timeout(rem, Self::read_http_response(resp))
+                    .await
+                    .map_err(|_| {
+                        (
+                            UpstreamError::Timeout(self.endpoint.timeout.as_millis() as u64),
+                            None,
+                        )
+                    })?
+                    .map_err(|e| (e, None))?;
+                Ok(body)
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -743,81 +981,17 @@ impl UpstreamTransport for DohTransport {
     }
 
     async fn exchange(&self, request: &Message) -> UpstreamResult<Message> {
-        let ips = resolve_for_stream(&self.bootstrap, &self.endpoint.host, &self.proxy).await?;
         let wire = DnsPacket::from_message(request.clone()).to_bytes()?;
-        let tcp = connect_tcp_stream(
-            &self.endpoint.host,
-            self.endpoint.port,
-            &ips,
-            self.proxy.as_ref(),
-            self.endpoint.timeout,
-        )
-        .await?;
+        let deadline = Instant::now() + self.endpoint.timeout;
 
-        let server_name = parse_server_name(&self.endpoint.host)?;
-        let tls_stream = tokio::time::timeout(
-            self.endpoint.timeout,
-            self.connector.connect(server_name, tcp),
-        )
-        .await
-        .map_err(|_| UpstreamError::Timeout(self.endpoint.timeout.as_millis() as u64))?
-        .map_err(|e| UpstreamError::Tls(format!("DoH TLS handshake failed: {e}")))?;
-
-        let is_h2 = tls_stream.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
-        let uri = format!("https://{}{}", self.endpoint.authority(), self.endpoint.doh_path);
-        let http_req = Request::builder()
-            .method(Method::POST)
-            .uri(&uri)
-            .header(http::header::HOST, self.endpoint.authority())
-            .header(http::header::CONTENT_TYPE, "application/dns-message")
-            .header(http::header::ACCEPT, "application/dns-message")
-            .header(http::header::CONTENT_LENGTH, wire.len())
-            .body(Full::new(Bytes::from(wire)))
-            .map_err(|e| UpstreamError::Http(e.to_string()))?;
-
-        let resp_bytes = tokio::time::timeout(self.endpoint.timeout, async {
-            let io = TokioIo::new(tls_stream);
-            let resp = if is_h2 {
-                let (mut sender, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
-                    .await
-                    .map_err(|e| UpstreamError::Http(format!("H2 handshake failed: {e}")))?;
-                tokio::spawn(async move {
-                    let _ = conn.await;
-                });
-                sender
-                    .send_request(http_req)
-                    .await
-                    .map_err(|e| UpstreamError::Http(format!("H2 request failed: {e}")))?
-            } else {
-                let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
-                    .await
-                    .map_err(|e| UpstreamError::Http(format!("H1 handshake failed: {e}")))?;
-                tokio::spawn(async move {
-                    let _ = conn.await;
-                });
-                sender
-                    .send_request(http_req)
-                    .await
-                    .map_err(|e| UpstreamError::Http(format!("H1 request failed: {e}")))?
-            };
-
-            let status = resp.status();
-            let body = resp
-                .into_body()
-                .collect()
-                .await
-                .map_err(|e| UpstreamError::Http(format!("read DoH body failed: {e}")))?
-                .to_bytes();
-
-            if status != StatusCode::OK {
-                return Err(UpstreamError::Http(format!(
-                    "DoH server returned HTTP {status}"
-                )));
+        let resp_bytes = match self.send_once(deadline, &wire).await {
+            Ok(bytes) => bytes,
+            Err((_err, Some(failed_gen))) if Instant::now() < deadline => {
+                self.invalidate_h2_if_matches(failed_gen).await;
+                self.send_once(deadline, &wire).await.map_err(|(e, _)| e)?
             }
-            Ok(body)
-        })
-        .await
-        .map_err(|_| UpstreamError::Timeout(self.endpoint.timeout.as_millis() as u64))??;
+            Err((err, _)) => return Err(err),
+        };
 
         Ok(DnsPacket::from_bytes(&resp_bytes)?.into_message())
     }

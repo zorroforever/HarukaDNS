@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -21,12 +22,16 @@ use haruka_upstream::{
 };
 use hickory_proto::rr::RecordType;
 use http::{Response, StatusCode};
+use http_body_util::{BodyExt, Full};
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use quinn::crypto::rustls::QuicServerConfig;
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tempfile::tempdir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
+use tokio_rustls::TlsAcceptor;
 
 fn make_query(id: u16, domain: &str) -> hickory_proto::op::Message {
     DnsPacket::new_query(id, domain, RecordType::A)
@@ -721,4 +726,227 @@ async fn http_connect_rejects_crlf_and_whitespace_header_injection() {
             "expected Proxy error for host {bad_host:?}"
         );
     }
+}
+
+async fn spawn_mock_doh_server(
+    alpn: Vec<Vec<u8>>,
+    fixed_ip: Ipv4Addr,
+    drop_first_conn_on_req_n: Option<usize>,
+) -> (SocketAddr, PathBuf, Arc<AtomicUsize>, Arc<AtomicUsize>, tempfile::TempDir) {
+    install_crypto_provider();
+    let dir = tempdir().unwrap();
+    let cert = generate_simple_self_signed(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
+    let cert_pem = cert.cert.pem();
+    let cert_der = CertificateDer::from(cert.cert.der().to_vec());
+    let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+
+    let ca_path = dir.path().join("ca.pem");
+    std::fs::write(&ca_path, &cert_pem).unwrap();
+
+    let mut tls_cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![cert_der], key_der)
+    .unwrap();
+    tls_cfg.alpn_protocols = alpn.clone();
+
+    let acceptor = TlsAcceptor::from(Arc::new(tls_cfg));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let handshakes = Arc::new(AtomicUsize::new(0));
+    let requests = Arc::new(AtomicUsize::new(0));
+    let handshakes_c = Arc::clone(&handshakes);
+    let requests_c = Arc::clone(&requests);
+    let use_h2 = alpn.iter().any(|p| p == b"h2");
+
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            let handshakes_inner = Arc::clone(&handshakes_c);
+            let requests_inner = Arc::clone(&requests_c);
+            tokio::spawn(async move {
+                let Ok(tls) = acceptor.accept(stream).await else {
+                    return;
+                };
+                let conn_idx = handshakes_inner.fetch_add(1, Ordering::SeqCst) + 1;
+                let conn_reqs = Arc::new(AtomicUsize::new(0));
+                let (drop_tx, drop_rx) = tokio::sync::oneshot::channel::<()>();
+                let drop_tx = Arc::new(std::sync::Mutex::new(Some(drop_tx)));
+
+                let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+                    let requests_inner = Arc::clone(&requests_inner);
+                    let conn_reqs = Arc::clone(&conn_reqs);
+                    let drop_tx = Arc::clone(&drop_tx);
+                    async move {
+                        let req_in_conn = conn_reqs.fetch_add(1, Ordering::SeqCst) + 1;
+                        let drop_sender = if conn_idx == 1
+                            && drop_first_conn_on_req_n == Some(req_in_conn)
+                        {
+                            drop_tx.lock().unwrap().take()
+                        } else {
+                            None
+                        };
+                        if let Some(tx) = drop_sender {
+                            let _ = tx.send(());
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
+                        requests_inner.fetch_add(1, Ordering::SeqCst);
+                        let body = req.into_body().collect().await.unwrap().to_bytes();
+                        let dns_req = DnsPacket::from_bytes(&body).unwrap().into_message();
+                        let dns_resp =
+                            build_ip_response(&dns_req, &[IpAddr::V4(fixed_ip)], 120);
+                        let wire = DnsPacket::from_message(dns_resp).to_bytes().unwrap();
+                        Ok::<_, std::convert::Infallible>(
+                            Response::builder()
+                                .status(StatusCode::OK)
+                                .header("content-type", "application/dns-message")
+                                .body(Full::new(Bytes::from(wire)))
+                                .unwrap(),
+                        )
+                    }
+                });
+
+                let io = TokioIo::new(tls);
+                if use_h2 {
+                    let conn_fut = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+                        .serve_connection(io, svc);
+                    tokio::select! {
+                        _ = conn_fut => {}
+                        _ = drop_rx => {}
+                    }
+                } else {
+                    let conn_fut = hyper::server::conn::http1::Builder::new().serve_connection(io, svc);
+                    tokio::select! {
+                        _ = conn_fut => {}
+                        _ = drop_rx => {}
+                    }
+                }
+            });
+        }
+    });
+
+    (addr, ca_path, handshakes, requests, dir)
+}
+
+#[tokio::test]
+async fn doh_h2_reuses_single_connection_across_sequential_and_concurrent_queries() {
+    let (addr, ca_path, handshakes, requests, _dir) =
+        spawn_mock_doh_server(vec![b"h2".to_vec()], Ipv4Addr::new(192, 0, 2, 88), None).await;
+
+    let ep_cfg = UpstreamEndpointConfig {
+        id: "doh_h2_pool".into(),
+        url: format!("https://localhost:{}/dns-query", addr.port()),
+        bootstrap: None,
+        timeout_ms: Some(3000),
+        insecure_skip_verify: false,
+    };
+    let transport = build_transport_with_ca(&ep_cfg, 3000, &[], None, Some(ca_path)).unwrap();
+
+    // 5 sequential queries reuse the exact same TLS + HTTP/2 connection.
+    for id in 1..=5u16 {
+        let resp = transport
+            .exchange(&make_query(id, &format!("seq-{id}.example.com")))
+            .await
+            .unwrap();
+        assert_eq!(resp.metadata.id, id);
+        assert_eq!(
+            extract_response_ips(&resp),
+            vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 88))]
+        );
+    }
+
+    // 8 concurrent multiplexed queries also share that single HTTP/2 connection.
+    let mut handles = Vec::new();
+    for id in 100..108u16 {
+        let t = Arc::clone(&transport);
+        handles.push(tokio::spawn(async move {
+            let resp = t
+                .exchange(&make_query(id, &format!("mux-{id}.example.com")))
+                .await
+                .unwrap();
+            assert_eq!(resp.metadata.id, id);
+            assert_eq!(
+                extract_response_ips(&resp),
+                vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 88))]
+            );
+        }));
+    }
+    for h in handles {
+        h.await.unwrap();
+    }
+
+    assert_eq!(handshakes.load(Ordering::SeqCst), 1);
+    assert_eq!(requests.load(Ordering::SeqCst), 13);
+}
+
+#[tokio::test]
+async fn doh_h2_transparently_recovers_after_server_closes_connection() {
+    // Connection #1 serves req 1 cleanly, then forcibly drops on req 2 without replying.
+    // DohTransport must invalidate the stale H2 sender, reconnect once, and succeed transparently.
+    let (addr, ca_path, handshakes, requests, _dir) =
+        spawn_mock_doh_server(vec![b"h2".to_vec()], Ipv4Addr::new(198, 51, 100, 44), Some(2)).await;
+
+    let ep_cfg = UpstreamEndpointConfig {
+        id: "doh_h2_reconnect".into(),
+        url: format!("https://localhost:{}/dns-query", addr.port()),
+        bootstrap: None,
+        timeout_ms: Some(3000),
+        insecure_skip_verify: false,
+    };
+    let transport = build_transport_with_ca(&ep_cfg, 3000, &[], None, Some(ca_path)).unwrap();
+
+    // Query #1 warms connection #1.
+    let r1 = transport.exchange(&make_query(1, "first.example.com")).await.unwrap();
+    assert_eq!(r1.metadata.id, 1);
+    assert_eq!(handshakes.load(Ordering::SeqCst), 1);
+
+    // Query #2 triggers server-side drop on connection #1, retries transparently on connection #2.
+    let r2 = transport.exchange(&make_query(2, "second.example.com")).await.unwrap();
+    assert_eq!(r2.metadata.id, 2);
+    assert_eq!(
+        extract_response_ips(&r2),
+        vec![IpAddr::V4(Ipv4Addr::new(198, 51, 100, 44))]
+    );
+    assert_eq!(handshakes.load(Ordering::SeqCst), 2);
+
+    // Query #3 reuses the newly recovered connection #2 without a 3rd handshake.
+    let r3 = transport.exchange(&make_query(3, "third.example.com")).await.unwrap();
+    assert_eq!(r3.metadata.id, 3);
+    assert_eq!(handshakes.load(Ordering::SeqCst), 2);
+    assert_eq!(requests.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn doh_http1_fallback_works_when_alpn_negotiates_http1() {
+    let (addr, ca_path, handshakes, requests, _dir) =
+        spawn_mock_doh_server(vec![b"http/1.1".to_vec()], Ipv4Addr::new(203, 0, 113, 19), None)
+            .await;
+
+    let ep_cfg = UpstreamEndpointConfig {
+        id: "doh_h1_fallback".into(),
+        url: format!("https://localhost:{}/dns-query", addr.port()),
+        bootstrap: None,
+        timeout_ms: Some(3000),
+        insecure_skip_verify: false,
+    };
+    let transport = build_transport_with_ca(&ep_cfg, 3000, &[], None, Some(ca_path)).unwrap();
+
+    for id in 1..=2u16 {
+        let resp = transport
+            .exchange(&make_query(id, &format!("h1-{id}.example.com")))
+            .await
+            .unwrap();
+        assert_eq!(resp.metadata.id, id);
+        assert_eq!(
+            extract_response_ips(&resp),
+            vec![IpAddr::V4(Ipv4Addr::new(203, 0, 113, 19))]
+        );
+    }
+
+    assert_eq!(handshakes.load(Ordering::SeqCst), 2);
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
 }
